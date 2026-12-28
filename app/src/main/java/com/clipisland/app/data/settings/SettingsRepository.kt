@@ -1,0 +1,165 @@
+package com.clipisland.app.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.clipisland.app.data.model.AppThemeMode
+import com.clipisland.app.data.model.DragUriMode
+import com.clipisland.app.data.model.ImageCategory
+import com.clipisland.app.data.model.IslandSettings
+import com.clipisland.app.data.model.OverlayDragMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.clipIslandDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "clipisland_settings"
+)
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val ISLAND_ENABLED = booleanPreferencesKey("island_enabled")
+        val TEMPORARILY_HIDDEN = booleanPreferencesKey("temporarily_hidden")
+        val OFFSET_X_DP = floatPreferencesKey("offset_x_dp")
+        val OFFSET_Y_DP = floatPreferencesKey("offset_y_dp")
+        val CAPSULE_WIDTH_DP = floatPreferencesKey("capsule_width_dp")
+        val CAPSULE_HEIGHT_DP = floatPreferencesKey("capsule_height_dp")
+        val ISLAND_ALPHA = floatPreferencesKey("island_alpha")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ENABLE_ANIMATIONS = booleanPreferencesKey("enable_animations")
+        val ENABLE_HAPTICS = booleanPreferencesKey("enable_haptics")
+        val ENABLE_SCREENSHOT_PEEK = booleanPreferencesKey("enable_screenshot_peek")
+        val DEFAULT_CATEGORY = stringPreferencesKey("default_category")
+        val AUTO_HIDE_LANDSCAPE = booleanPreferencesKey("auto_hide_landscape")
+        val AUTO_START_ON_BOOT = booleanPreferencesKey("auto_start_on_boot")
+        val EXCLUDED_PACKAGES = stringSetPreferencesKey("excluded_packages")
+        val FAVORITE_IDS = stringSetPreferencesKey("favorite_ids")
+        val DRAG_URI_MODE = stringPreferencesKey("drag_uri_mode")
+        val OVERLAY_DRAG_MODE = stringPreferencesKey("overlay_drag_mode")
+    }
+
+    val settingsFlow: Flow<IslandSettings> = context.clipIslandDataStore.data.map { prefs ->
+        IslandSettings(
+            islandEnabled = prefs[Keys.ISLAND_ENABLED] ?: false,
+            temporarilyHidden = prefs[Keys.TEMPORARILY_HIDDEN] ?: false,
+            offsetXdp = prefs[Keys.OFFSET_X_DP] ?: 0f,
+            offsetYdp = prefs[Keys.OFFSET_Y_DP] ?: 0f,
+            capsuleWidthDp = prefs[Keys.CAPSULE_WIDTH_DP] ?: 118f,
+            capsuleHeightDp = prefs[Keys.CAPSULE_HEIGHT_DP] ?: 34f,
+            islandAlpha = prefs[Keys.ISLAND_ALPHA] ?: 0.96f,
+            themeMode = parseEnum(prefs[Keys.THEME_MODE], AppThemeMode.SYSTEM),
+            enableAnimations = prefs[Keys.ENABLE_ANIMATIONS] ?: true,
+            enableHaptics = prefs[Keys.ENABLE_HAPTICS] ?: true,
+            enableScreenshotPeek = prefs[Keys.ENABLE_SCREENSHOT_PEEK] ?: true,
+            defaultCategory = parseEnum(prefs[Keys.DEFAULT_CATEGORY], ImageCategory.SCREENSHOTS),
+            autoHideInLandscape = prefs[Keys.AUTO_HIDE_LANDSCAPE] ?: true,
+            autoStartOnBoot = prefs[Keys.AUTO_START_ON_BOOT] ?: false,
+            excludedPackages = prefs[Keys.EXCLUDED_PACKAGES] ?: emptySet(),
+            favoriteIds = (prefs[Keys.FAVORITE_IDS] ?: emptySet())
+                .mapNotNull { it.toLongOrNull() }
+                .toSet(),
+            dragUriMode = parseEnum(prefs[Keys.DRAG_URI_MODE], DragUriMode.PROXY_PROVIDER),
+            overlayDragMode = parseEnum(
+                prefs[Keys.OVERLAY_DRAG_MODE],
+                OverlayDragMode.NON_FOCUSABLE_OVERLAY
+            )
+        )
+    }
+
+    suspend fun setIslandEnabled(enabled: Boolean) {
+        context.clipIslandDataStore.edit {
+            it[Keys.ISLAND_ENABLED] = enabled
+            if (enabled) it[Keys.TEMPORARILY_HIDDEN] = false
+        }
+    }
+
+    suspend fun setTemporarilyHidden(hidden: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.TEMPORARILY_HIDDEN] = hidden }
+    }
+
+    suspend fun updateGeometry(
+        offsetXdp: Float? = null,
+        offsetYdp: Float? = null,
+        widthDp: Float? = null,
+        heightDp: Float? = null,
+        alpha: Float? = null
+    ) {
+        context.clipIslandDataStore.edit { prefs ->
+            offsetXdp?.let { prefs[Keys.OFFSET_X_DP] = it.coerceIn(-120f, 120f) }
+            offsetYdp?.let { prefs[Keys.OFFSET_Y_DP] = it.coerceIn(-16f, 60f) }
+            widthDp?.let { prefs[Keys.CAPSULE_WIDTH_DP] = it.coerceIn(72f, 220f) }
+            heightDp?.let { prefs[Keys.CAPSULE_HEIGHT_DP] = it.coerceIn(24f, 52f) }
+            alpha?.let { prefs[Keys.ISLAND_ALPHA] = it.coerceIn(0.65f, 1.0f) }
+        }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.clipIslandDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setEnableAnimations(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.ENABLE_ANIMATIONS] = enabled }
+    }
+
+    suspend fun setEnableHaptics(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.ENABLE_HAPTICS] = enabled }
+    }
+
+    suspend fun setEnableScreenshotPeek(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.ENABLE_SCREENSHOT_PEEK] = enabled }
+    }
+
+    suspend fun setDefaultCategory(category: ImageCategory) {
+        context.clipIslandDataStore.edit { it[Keys.DEFAULT_CATEGORY] = category.name }
+    }
+
+    suspend fun setAutoHideInLandscape(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.AUTO_HIDE_LANDSCAPE] = enabled }
+    }
+
+    suspend fun setAutoStartOnBoot(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.AUTO_START_ON_BOOT] = enabled }
+    }
+
+    suspend fun setExcludedPackages(packages: Set<String>) {
+        context.clipIslandDataStore.edit { it[Keys.EXCLUDED_PACKAGES] = packages }
+    }
+
+    suspend fun toggleFavorite(mediaId: Long) {
+        context.clipIslandDataStore.edit { prefs ->
+            val current = (prefs[Keys.FAVORITE_IDS] ?: emptySet()).toMutableSet()
+            val key = mediaId.toString()
+            if (!current.add(key)) {
+                current.remove(key)
+            }
+            prefs[Keys.FAVORITE_IDS] = current
+        }
+    }
+
+    suspend fun addFavorites(mediaIds: Collection<Long>) {
+        context.clipIslandDataStore.edit { prefs ->
+            val current = (prefs[Keys.FAVORITE_IDS] ?: emptySet()).toMutableSet()
+            mediaIds.forEach { current.add(it.toString()) }
+            prefs[Keys.FAVORITE_IDS] = current
+        }
+    }
+
+    suspend fun setDragUriMode(mode: DragUriMode) {
+        context.clipIslandDataStore.edit { it[Keys.DRAG_URI_MODE] = mode.name }
+    }
+
+    suspend fun setOverlayDragMode(mode: OverlayDragMode) {
+        context.clipIslandDataStore.edit { it[Keys.OVERLAY_DRAG_MODE] = mode.name }
+    }
+
+    private inline fun <reified T : Enum<T>> parseEnum(raw: String?, default: T): T {
+        if (raw == null) return default
+        return runCatching { enumValueOf<T>(raw) }.getOrDefault(default)
+    }
+}

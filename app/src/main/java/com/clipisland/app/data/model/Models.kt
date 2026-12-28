@@ -1,0 +1,102 @@
+package com.clipisland.app.data.model
+
+import android.net.Uri
+
+data class ImageItem(
+    val id: Long,
+    val mediaStoreUri: Uri,
+    val displayName: String,
+    val mimeType: String,
+    val relativePath: String,
+    val bucketId: Long,
+    val bucketName: String,
+    val dateAddedSec: Long,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
+    val isScreenshot: Boolean
+)
+
+data class AlbumSummary(
+    val bucketId: Long,
+    val name: String,
+    val coverUri: Uri,
+    val count: Int,
+    val latestAddedSec: Long
+)
+
+enum class ImageCategory(val label: String) {
+    RECENT("最近"),
+    SCREENSHOTS("截图"),
+    ALBUMS("相册"),
+    FAVORITES("收藏")
+}
+
+enum class DragUriMode(val title: String, val subtitle: String) {
+    PROXY_PROVIDER(
+        "零拷贝代理 Provider",
+        "推荐：通过 ClipIsland 只读代理传递，不复制原图，兼容授权更稳定"
+    ),
+    DIRECT_MEDIASTORE(
+        "直传 MediaStore URI",
+        "备选：直接将系统相册 URI 交给目标应用（用于对比测试）"
+    )
+}
+
+enum class OverlayDragMode(val title: String, val subtitle: String) {
+    NON_FOCUSABLE_OVERLAY(
+        "无焦点悬浮窗（推荐）",
+        "不抢占输入法焦点，不影响微信输入法使用"
+    ),
+    FOCUSABLE_ON_EXPAND(
+        "展开时获焦悬浮窗",
+        "部分系统需焦点窗口才能向外部发起全局拖放"
+    ),
+    TRANSPARENT_ACTIVITY_BRIDGE(
+        "透明 Activity 桥接",
+        "若 ColorOS 17 拦截悬浮窗拖放，改由无动画透明窗口发起"
+    )
+}
+
+enum class AppThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    DARK("深色"),
+    LIGHT("浅色")
+}
+
+data class IslandSettings(
+    val islandEnabled: Boolean = false,
+    val temporarilyHidden: Boolean = false,
+    val offsetXdp: Float = 0f,
+    val offsetYdp: Float = 0f,
+    val capsuleWidthDp: Float = 118f,
+    val capsuleHeightDp: Float = 34f,
+    val islandAlpha: Float = 0.96f,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val enableAnimations: Boolean = true,
+    val enableHaptics: Boolean = true,
+    val enableScreenshotPeek: Boolean = true,
+    val defaultCategory: ImageCategory = ImageCategory.SCREENSHOTS,
+    val autoHideInLandscape: Boolean = true,
+    val autoStartOnBoot: Boolean = false,
+    val excludedPackages: Set<String> = emptySet(),
+    val favoriteIds: Set<Long> = emptySet(),
+    val dragUriMode: DragUriMode = DragUriMode.PROXY_PROVIDER,
+    val overlayDragMode: OverlayDragMode = OverlayDragMode.NON_FOCUSABLE_OVERLAY
+)
+
+data class DragDiagnosticRecord(
+    val timestampMs: Long,
+    val itemCount: Int,
+    val uriMode: DragUriMode,
+    val windowMode: OverlayDragMode,
+    val startSucceeded: Boolean,
+    val dropAccepted: Boolean?,
+    val sampleUri: String,
+    val note: String
+)
+
+data class LaunchableAppInfo(
+    val packageName: String,
+    val label: String
+)

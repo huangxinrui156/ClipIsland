@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClipIsland</string>
+    <string name="tile_label">剪贴岛</string>
+    <string name="notification_channel_name">剪贴岛悬浮服务</string>
+    <string name="notification_channel_desc">保持灵动岛悬浮入口和截图监听在后台稳定运行（静默低打扰）</string>
+</resources>
