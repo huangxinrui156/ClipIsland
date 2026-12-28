@@ -1,5 +1,17 @@
 # ClipIsland（剪贴岛）
 
+<p>
+  <a href="https://github.com/huangxinrui156/ClipIsland/releases/latest/download/ClipIsland-v0.1.0-debug.apk">
+    <img src="https://img.shields.io/badge/下载最新%20APK-v0.1.0%20(55MB)-2563EB?style=for-the-badge&logo=android&logoColor=white" alt="下载最新 APK" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/huangxinrui156/ClipIsland/releases/latest">
+    <img src="https://img.shields.io/badge/Releases-查看更新说明-18181B?style=for-the-badge&logo=github&logoColor=white" alt="查看 Releases" />
+  </a>
+</p>
+
+> 📱 **快捷安装**：手机打开本页后点击上方 **「下载最新 APK」** 按钮即可直连下载（备用：[直接下载链接](https://github.com/huangxinrui156/ClipIsland/releases/latest/download/ClipIsland-v0.1.0-debug.apk) ｜ [Releases 页面](https://github.com/huangxinrui156/ClipIsland/releases/latest)）。
+
 ClipIsland 是一款面向日常高频使用的 **纯本地、零拷贝、无需 Root、不修改输入法** 的 Android 灵动岛图片快速输入与拖放工具，优先针对 **OPPO Find X9 Pro（ColorOS 17）** 与 **ChatGPT Android 客户端** 场景设计。
 
 你可以在继续使用 **微信输入法** 的同时，通过屏幕顶部与前置摄像头自然融合的灵动岛胶囊，快速展开并拖放最近截图、相册图片或收藏表情包。
