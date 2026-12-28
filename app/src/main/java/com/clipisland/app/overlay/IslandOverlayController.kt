@@ -5,21 +5,25 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.ContextThemeWrapper
+import android.view.Display
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.clipisland.app.AppContainer
+import com.clipisland.app.R
 import com.clipisland.app.core.DragHelper
 import com.clipisland.app.core.HapticHelper
 import com.clipisland.app.core.MediaAccessLevel
@@ -41,20 +45,23 @@ import kotlin.math.roundToInt
 /**
  * 全局灵动岛悬浮窗控制器。
  *
- * 关键设计：
- * 1. 默认 `FLAG_NOT_FOCUSABLE` 避免抢占微信输入法焦点。
- * 2. 使用 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` + `fitInsetsTypes = 0` 与前置摄像头自然融合。
- * 3. `startDragAndDrop` 启动后立即收起并附加 `FLAG_NOT_TOUCHABLE`，彻底消除对底层 ChatGPT 的遮挡与命中拦截。
- * 4. 在 `ACTION_DRAG_ENDED` 中记录真实拖放结果 (`event.result`) 并恢复窗口可点击；
- *    内置 18 秒超时看门狗，防止极少数 ROM 漏发结束事件导致悬浮窗卡死不可点。
+ * 关键修复与设计：
+ * 1. 使用 WindowContext（API 31+）+ ContextThemeWrapper 创建悬浮窗 View 与获取 WindowMetrics。
+ * 2. 每次 attach() 创建全新的 OverlayLifecycleOwner，并同时绑定到根窗口 FrameLayout 与子 ComposeView，
+ *    避免 Compose `createLifecycleAwareWindowRecomposer` 在窗口根 View 找不到 ViewTreeLifecycleOwner 崩溃。
+ * 3. 默认 `FLAG_NOT_FOCUSABLE` 避免抢占微信输入法焦点。
+ * 4. `startDragAndDrop` 启动后立即收起并附加 `FLAG_NOT_TOUCHABLE` 穿透，18s 超时看门狗防卡死。
  */
 class IslandOverlayController(
-    private val context: Context,
+    private val serviceContext: Context,
     private val container: AppContainer,
     private val scope: CoroutineScope
 ) {
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val lifecycleOwner = OverlayLifecycleOwner()
+    private val uiContext: Context = createOverlayUiContext(serviceContext)
+    private val windowManager: WindowManager =
+        uiContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
 
     private val modeFlow = MutableStateFlow(IslandMode.COLLAPSED)
     private val settingsFlow = MutableStateFlow(IslandSettings())
@@ -76,20 +83,34 @@ class IslandOverlayController(
     private var hiddenByApp = false
     private var hiddenByLandscape = false
 
-    fun attach() {
+    fun attach(initialSettings: IslandSettings) {
         if (isAttached) return
-        if (!PermissionHelper.canDrawOverlays(context)) return
+        if (!PermissionHelper.canDrawOverlays(serviceContext)) {
+            container.overlayStatusMessage.value = "悬浮窗挂载跳过：未获得悬浮窗权限"
+            return
+        }
 
+        // 先同步设置状态，确保 applyEffectiveVisibility() 看到最新的 islandEnabled
+        settingsFlow.value = initialSettings
         baseCutoutYpx = computeDefaultCutoutTopPx()
         mediaPermissionFlow.value =
-            PermissionHelper.getMediaAccessLevel(context) != MediaAccessLevel.DENIED
+            PermissionHelper.getMediaAccessLevel(serviceContext) != MediaAccessLevel.DENIED
 
-        val params = buildLayoutParams(IslandMode.COLLAPSED, settingsFlow.value)
-        val containerView = createRootContainer()
-        val compose = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(lifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-            setViewTreeViewModelStoreOwner(lifecycleOwner)
+        val owner = OverlayLifecycleOwner()
+        owner.attach()
+
+        val params = buildLayoutParams(IslandMode.COLLAPSED, initialSettings)
+        val containerView = createRootContainer().apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+        }
+
+        val compose = ComposeView(uiContext).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 val mode by modeFlow.collectAsState()
                 val settings by settingsFlow.collectAsState()
@@ -119,33 +140,33 @@ class IslandOverlayController(
                     },
                     onStartDrag = ::initiateDrag,
                     onToggleFavorite = { id ->
-                        HapticHelper.tick(context, settingsFlow.value.enableHaptics)
+                        HapticHelper.tick(serviceContext, settingsFlow.value.enableHaptics)
                         scope.launch { container.settingsRepository.toggleFavorite(id) }
                     },
                     onAddFavorites = { ids ->
-                        HapticHelper.confirm(context, settingsFlow.value.enableHaptics)
+                        HapticHelper.confirm(serviceContext, settingsFlow.value.enableHaptics)
                         scope.launch { container.settingsRepository.addFavorites(ids) }
                         showBanner(DragFeedbackBanner("已加入收藏"))
                     },
                     onOpenPreview = { item ->
                         collapse()
-                        val intent = PreviewActivity.createIntent(context, item.id, item.mediaStoreUri)
-                        runCatching { context.startActivity(intent) }
+                        val intent = PreviewActivity.createIntent(serviceContext, item.id, item.mediaStoreUri)
+                        runCatching { serviceContext.startActivity(intent) }
                     },
                     onCopyImages = { items ->
-                        DragHelper.copyImagesToClipboard(context, items, settingsFlow.value.dragUriMode)
-                        HapticHelper.confirm(context, settingsFlow.value.enableHaptics)
+                        DragHelper.copyImagesToClipboard(serviceContext, items, settingsFlow.value.dragUriMode)
+                        HapticHelper.confirm(serviceContext, settingsFlow.value.enableHaptics)
                         collapse()
                     },
                     onShareImages = { items ->
                         collapse()
-                        DragHelper.shareImages(context, items, settingsFlow.value.dragUriMode)
+                        DragHelper.shareImages(serviceContext, items, settingsFlow.value.dragUriMode)
                     },
                     onOpenMainApp = {
                         collapse()
-                        val intent = Intent(context, MainActivity::class.java)
+                        val intent = Intent(serviceContext, MainActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        runCatching { context.startActivity(intent) }
+                        runCatching { serviceContext.startActivity(intent) }
                     },
                     onDismissBanner = {
                         bannerDismissJob?.cancel()
@@ -163,20 +184,37 @@ class IslandOverlayController(
             )
         )
 
-        lifecycleOwner.attach()
-        rootView = containerView
-        composeView = compose
-        layoutParams = params
-
         runCatching {
             windowManager.addView(containerView, params)
+            lifecycleOwner = owner
+            rootView = containerView
+            composeView = compose
+            layoutParams = params
             isAttached = true
             applyEffectiveVisibility()
-        }.onFailure {
-            lifecycleOwner.detach()
+            container.overlayStatusMessage.value =
+                "悬浮窗已挂载 (${params.width}x${params.height} @ y=${params.y})"
+        }.onFailure { err ->
+            val msg = "悬浮窗挂载失败: ${err.javaClass.simpleName}: ${err.message}"
+            container.overlayStatusMessage.value = msg
+            container.diagnosticsStore.add(
+                DragDiagnosticRecord(
+                    timestampMs = System.currentTimeMillis(),
+                    itemCount = 0,
+                    uriMode = initialSettings.dragUriMode,
+                    windowMode = initialSettings.overlayDragMode,
+                    startSucceeded = false,
+                    dropAccepted = false,
+                    sampleUri = "window://overlay",
+                    note = msg
+                )
+            )
+            owner.detach()
+            lifecycleOwner = null
             rootView = null
             composeView = null
             layoutParams = null
+            isAttached = false
         }
     }
 
@@ -192,13 +230,15 @@ class IslandOverlayController(
         rootView = null
         composeView = null
         layoutParams = null
-        lifecycleOwner.detach()
+        lifecycleOwner?.detach()
+        lifecycleOwner = null
+        container.overlayStatusMessage.value = null
     }
 
     fun updateSettings(settings: IslandSettings) {
         settingsFlow.value = settings
         mediaPermissionFlow.value =
-            PermissionHelper.getMediaAccessLevel(context) != MediaAccessLevel.DENIED
+            PermissionHelper.getMediaAccessLevel(serviceContext) != MediaAccessLevel.DENIED
         baseCutoutYpx = computeDefaultCutoutTopPx()
         applyEffectiveVisibility()
         if (isAttached && modeFlow.value != IslandMode.HIDDEN) {
@@ -221,14 +261,17 @@ class IslandOverlayController(
     fun onNewScreenshot(item: ImageItem) {
         val settings = settingsFlow.value
         if (!settings.enableScreenshotPeek) return
-        if (modeFlow.value == IslandMode.HIDDEN || modeFlow.value == IslandMode.EXPANDED || modeFlow.value == IslandMode.DRAGGING) {
+        if (modeFlow.value == IslandMode.HIDDEN ||
+            modeFlow.value == IslandMode.EXPANDED ||
+            modeFlow.value == IslandMode.DRAGGING
+        ) {
             return
         }
         scope.launch { container.dragThumbnailCache.preload(item.id, item.mediaStoreUri) }
         peekScreenshotFlow.value = item
         modeFlow.value = IslandMode.PEEK_NEW_SCREENSHOT
         refreshWindowLayout(IslandMode.PEEK_NEW_SCREENSHOT)
-        HapticHelper.tick(context, settings.enableHaptics)
+        HapticHelper.tick(serviceContext, settings.enableHaptics)
 
         peekDismissJob?.cancel()
         peekDismissJob = scope.launch {
@@ -250,17 +293,17 @@ class IslandOverlayController(
 
     private fun handleCapsuleTap() {
         val settings = settingsFlow.value
-        HapticHelper.tick(context, settings.enableHaptics)
+        HapticHelper.tick(serviceContext, settings.enableHaptics)
         mediaPermissionFlow.value =
-            PermissionHelper.getMediaAccessLevel(context) != MediaAccessLevel.DENIED
+            PermissionHelper.getMediaAccessLevel(serviceContext) != MediaAccessLevel.DENIED
         container.mediaRepository.refresh()
         peekDismissJob?.cancel()
         peekScreenshotFlow.value = null
 
         if (settings.overlayDragMode == OverlayDragMode.TRANSPARENT_ACTIVITY_BRIDGE) {
-            val intent = Intent(context, DragBridgeActivity::class.java)
+            val intent = Intent(serviceContext, DragBridgeActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            runCatching { context.startActivity(intent) }
+            runCatching { serviceContext.startActivity(intent) }
             return
         }
 
@@ -293,10 +336,10 @@ class IslandOverlayController(
         )
 
         if (result.started) {
-            HapticHelper.dragStart(context, settings.enableHaptics)
+            HapticHelper.dragStart(serviceContext, settings.enableHaptics)
             enterDraggingPassthrough()
         } else {
-            HapticHelper.softError(context, settings.enableHaptics)
+            HapticHelper.softError(serviceContext, settings.enableHaptics)
             collapse()
             showBanner(
                 DragFeedbackBanner(
@@ -338,10 +381,10 @@ class IslandOverlayController(
         }
 
         if (accepted == true) {
-            HapticHelper.confirm(context, settingsFlow.value.enableHaptics)
+            HapticHelper.confirm(serviceContext, settingsFlow.value.enableHaptics)
             showBanner(DragFeedbackBanner("已拖入目标应用"))
         } else if (accepted == false && fallback.isNotEmpty()) {
-            HapticHelper.softError(context, settingsFlow.value.enableHaptics)
+            HapticHelper.softError(serviceContext, settingsFlow.value.enableHaptics)
             showBanner(
                 DragFeedbackBanner(
                     text = "未接收 · 点此复制",
@@ -388,7 +431,7 @@ class IslandOverlayController(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun createRootContainer(): FrameLayout {
-        return object : FrameLayout(context) {
+        return object : FrameLayout(uiContext) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 if (ev.action == MotionEvent.ACTION_OUTSIDE && modeFlow.value == IslandMode.EXPANDED) {
                     collapse()
@@ -425,11 +468,23 @@ class IslandOverlayController(
         val updated = buildLayoutParams(mode, settingsFlow.value)
         layoutParams = updated
         runCatching { windowManager.updateViewLayout(view, updated) }
+            .onFailure { err ->
+                container.overlayStatusMessage.value =
+                    "悬浮窗布局更新失败: ${err.javaClass.simpleName}: ${err.message}"
+            }
     }
 
     private fun buildLayoutParams(mode: IslandMode, settings: IslandSettings): WindowManager.LayoutParams {
-        val density = context.resources.displayMetrics.density
-        val screenWidth = windowManager.currentWindowMetrics.bounds.width()
+        val density = uiContext.resources.displayMetrics.density
+        val fallbackWidth = uiContext.resources.displayMetrics.widthPixels
+        val screenWidth = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                windowManager.currentWindowMetrics.bounds.width()
+            } else {
+                fallbackWidth
+            }
+        }.getOrDefault(fallbackWidth).coerceAtLeast(320)
+
         val widthPx = when (mode) {
             IslandMode.EXPANDED -> (screenWidth - (8f * density).roundToInt()).coerceAtLeast(300)
             else -> WindowManager.LayoutParams.WRAP_CONTENT
@@ -459,7 +514,7 @@ class IslandOverlayController(
             }
         }
 
-        val params = WindowManager.LayoutParams(
+        return WindowManager.LayoutParams(
             widthPx,
             heightPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -475,11 +530,10 @@ class IslandOverlayController(
                 fitInsetsTypes = 0
             }
         }
-        return params
     }
 
     private fun computeDefaultCutoutTopPx(): Int {
-        val density = context.resources.displayMetrics.density
+        val density = uiContext.resources.displayMetrics.density
         val fallback = (10f * density).roundToInt()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return fallback
         return runCatching {
@@ -488,6 +542,27 @@ class IslandOverlayController(
             val topRect = cutout.boundingRects.minByOrNull { it.top } ?: return fallback
             (topRect.top - (2f * density).roundToInt()).coerceAtLeast((6f * density).roundToInt())
         }.getOrDefault(fallback)
+    }
+
+    private fun createOverlayUiContext(context: Context): Context {
+        val windowContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                val display = dm.getDisplay(Display.DEFAULT_DISPLAY)
+                if (display != null) {
+                    context.createWindowContext(
+                        display,
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                        null
+                    )
+                } else {
+                    context
+                }
+            }.getOrDefault(context)
+        } else {
+            context
+        }
+        return ContextThemeWrapper(windowContext, R.style.Theme_ClipIsland)
     }
 
     companion object {

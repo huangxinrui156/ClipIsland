@@ -12,6 +12,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 /**
  * 为 WindowManager 添加的 ComposeView 提供完整的 Lifecycle、SavedState 与 ViewModelStore 宿主，
  * 严格遵循 SavedState attach/restore 与 Lifecycle 状态迁移顺序，避免 Compose 崩溃或内存泄漏。
+ * 注意：detach() 后 LifecycleRegistry 已进入 DESTROYED，不可复用；每次 attach() 须创建全新实例。
  */
 class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)

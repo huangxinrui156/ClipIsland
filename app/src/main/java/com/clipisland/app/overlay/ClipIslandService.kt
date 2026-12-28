@@ -16,6 +16,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.clipisland.app.ClipIslandApp
 import com.clipisland.app.R
+import com.clipisland.app.core.CrashGuard
 import com.clipisland.app.core.ForegroundAppMonitor
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.data.model.IslandSettings
@@ -25,56 +26,85 @@ import kotlinx.coroutines.launch
 
 class ClipIslandService : LifecycleService() {
 
-    private lateinit var overlayController: IslandOverlayController
-    private lateinit var foregroundAppMonitor: ForegroundAppMonitor
+    private var overlayController: IslandOverlayController? = null
+    private var foregroundAppMonitor: ForegroundAppMonitor? = null
     private var latestSettings: IslandSettings = IslandSettings()
+    private var blockedByCrash = false
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
         createNotificationChannel()
-        startAsForeground(temporarilyHidden = false)
+        val fgsStarted = runCatching {
+            startAsForeground(temporarilyHidden = false)
+            true
+        }.getOrDefault(false)
 
         val container = (application as ClipIslandApp).container
-        overlayController = IslandOverlayController(this, container, lifecycleScope)
-        foregroundAppMonitor = ForegroundAppMonitor(this, lifecycleScope)
-
-        if (PermissionHelper.canDrawOverlays(this)) {
-            overlayController.attach()
+        if (!fgsStarted) {
+            container.overlayStatusMessage.value = "前台服务启动受限，请确认已开启通知权限并允许后台运行"
         }
+
+        if (CrashGuard.shouldBlockAutoStart(this)) {
+            blockedByCrash = true
+            container.overlayStatusMessage.value =
+                "检测到刚发生异常崩溃，已自动暂停灵动岛以避免闪退循环。请在首页查看错误详情。"
+            lifecycleScope.launch {
+                container.settingsRepository.setIslandEnabled(false)
+                stopSelf()
+            }
+            return
+        }
+
+        val controller = IslandOverlayController(this, container, lifecycleScope)
+        val monitor = ForegroundAppMonitor(this, lifecycleScope)
+        overlayController = controller
+        foregroundAppMonitor = monitor
+
         container.mediaRepository.startObserving()
 
         lifecycleScope.launch {
             container.settingsRepository.settingsFlow.collect { settings ->
                 latestSettings = settings
-                if (PermissionHelper.canDrawOverlays(this@ClipIslandService)) {
-                    overlayController.attach()
+                if (!settings.islandEnabled) {
+                    controller.detach()
+                    stopSelf()
+                    return@collect
                 }
-                overlayController.updateSettings(settings)
-                foregroundAppMonitor.updateExcludedPackages(settings.excludedPackages)
-                overlayController.setHiddenByLandscape(
+                if (PermissionHelper.canDrawOverlays(this@ClipIslandService)) {
+                    controller.attach(settings)
+                } else {
+                    container.overlayStatusMessage.value = "缺少悬浮窗权限，请先在首页授权"
+                }
+                controller.updateSettings(settings)
+                monitor.updateExcludedPackages(settings.excludedPackages)
+                controller.setHiddenByLandscape(
                     settings.autoHideInLandscape &&
                         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                 )
-                updateNotification(settings.temporarilyHidden)
+                runCatching { updateNotification(settings.temporarilyHidden) }
             }
         }
 
         lifecycleScope.launch {
             container.mediaRepository.newScreenshots.collect { screenshot ->
-                overlayController.onNewScreenshot(screenshot)
+                controller.onNewScreenshot(screenshot)
             }
         }
 
         lifecycleScope.launch {
-            foregroundAppMonitor.shouldHide.collect { shouldHide ->
-                overlayController.setHiddenByApp(shouldHide)
+            monitor.shouldHide.collect { shouldHide ->
+                controller.setHiddenByApp(shouldHide)
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        if (blockedByCrash) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val container = (application as ClipIslandApp).container
         when (intent?.action) {
             ACTION_STOP -> {
@@ -92,27 +122,33 @@ class ClipIslandService : LifecycleService() {
             }
             ACTION_REFRESH -> {
                 container.mediaRepository.refresh()
-                if (PermissionHelper.canDrawOverlays(this)) {
-                    overlayController.attach()
-                    overlayController.updateSettings(latestSettings)
+                val controller = overlayController
+                if (controller != null && latestSettings.islandEnabled && PermissionHelper.canDrawOverlays(this)) {
+                    controller.attach(latestSettings)
+                    controller.updateSettings(latestSettings)
                 }
             }
         }
-        return START_STICKY
+        // 使用 START_NOT_STICKY 防止异常崩溃后系统不断拉起服务形成闪退循环
+        return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        overlayController.setHiddenByLandscape(latestSettings.autoHideInLandscape && isLandscape)
+        overlayController?.setHiddenByLandscape(latestSettings.autoHideInLandscape && isLandscape)
     }
 
     override fun onDestroy() {
         isRunning = false
-        foregroundAppMonitor.stop()
-        overlayController.detach()
-        (application as ClipIslandApp).container.mediaRepository.stopObserving()
-        (application as ClipIslandApp).container.dragThumbnailCache.clear()
+        foregroundAppMonitor?.stop()
+        overlayController?.detach()
+        overlayController = null
+        foregroundAppMonitor = null
+        if (!blockedByCrash) {
+            (application as ClipIslandApp).container.mediaRepository.stopObserving()
+            (application as ClipIslandApp).container.dragThumbnailCache.clear()
+        }
         super.onDestroy()
     }
 

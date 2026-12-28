@@ -85,6 +85,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.clipisland.app.AppContainer
+import com.clipisland.app.core.CrashGuard
 import com.clipisland.app.core.MediaAccessLevel
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.core.PermissionSnapshot
@@ -180,6 +181,8 @@ private fun HomeTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val running = isServiceRunning && settings.islandEnabled
+    val overlayStatus by container.overlayStatusMessage.collectAsState()
+    var lastCrash by remember { mutableStateOf(CrashGuard.readLastCrash(context)) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -198,6 +201,72 @@ private fun HomeTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        if (lastCrash != null) {
+            item {
+                val crashText = lastCrash.orEmpty()
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFF2D161A),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "检测到上次异常崩溃（已自动保护避免闪退循环）",
+                                color = Color(0xFFFECACA),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = crashText.take(600),
+                            color = Color(0xFFFEE2E2),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("ClipIsland Crash", crashText))
+                                    Toast.makeText(context, "已复制崩溃堆栈", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("复制堆栈", fontSize = 12.sp, color = Color(0xFFFECACA))
+                            }
+                            TextButton(
+                                onClick = {
+                                    CrashGuard.clearLastCrash(context)
+                                    lastCrash = null
+                                }
+                            ) {
+                                Text("清除提示", fontSize = 12.sp, color = Color(0xFFFCA5A5))
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -257,6 +326,18 @@ private fun HomeTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (!overlayStatus.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = overlayStatus.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (overlayStatus.orEmpty().contains("失败") || overlayStatus.orEmpty().contains("崩溃") || overlayStatus.orEmpty().contains("缺少")) {
+                                            Color(0xFFF59E0B)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
