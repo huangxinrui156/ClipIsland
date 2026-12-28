@@ -89,6 +89,7 @@ import com.clipisland.app.core.CrashGuard
 import com.clipisland.app.core.MediaAccessLevel
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.core.PermissionSnapshot
+import com.clipisland.app.core.RecentsHelper
 import com.clipisland.app.data.model.AppThemeMode
 import com.clipisland.app.data.model.DragDiagnosticRecord
 import com.clipisland.app.data.model.DragUriMode
@@ -776,6 +777,16 @@ private fun SettingsTab(
                     subtitle = "需在 ColorOS 应用管理中同时允许「自启动」",
                     checked = settings.autoStartOnBoot,
                     onCheckedChange = { scope.launch { container.settingsRepository.setAutoStartOnBoot(it) } }
+                )
+                HorizontalDividerSoft()
+                SwitchRow(
+                    title = "从最近任务隐藏",
+                    subtitle = "不在多任务切换列表中显示；可从桌面图标、通知栏或面板内「设置」打开",
+                    checked = settings.hideFromRecents,
+                    onCheckedChange = { enabled ->
+                        RecentsHelper.applyExcludeFromRecents(context, enabled)
+                        scope.launch { container.settingsRepository.setHideFromRecents(enabled) }
+                    }
                 )
                 HorizontalDividerSoft()
                 Row(

@@ -42,6 +42,7 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_CATEGORY = stringPreferencesKey("default_category")
         val AUTO_HIDE_LANDSCAPE = booleanPreferencesKey("auto_hide_landscape")
         val AUTO_START_ON_BOOT = booleanPreferencesKey("auto_start_on_boot")
+        val HIDE_FROM_RECENTS = booleanPreferencesKey("hide_from_recents")
         val EXCLUDED_PACKAGES = stringSetPreferencesKey("excluded_packages")
         val FAVORITE_IDS = stringSetPreferencesKey("favorite_ids")
         val DRAG_URI_MODE = stringPreferencesKey("drag_uri_mode")
@@ -65,6 +66,7 @@ class SettingsRepository(private val context: Context) {
             defaultCategory = parseEnum(prefs[Keys.DEFAULT_CATEGORY], ImageCategory.SCREENSHOTS),
             autoHideInLandscape = prefs[Keys.AUTO_HIDE_LANDSCAPE] ?: true,
             autoStartOnBoot = prefs[Keys.AUTO_START_ON_BOOT] ?: false,
+            hideFromRecents = prefs[Keys.HIDE_FROM_RECENTS] ?: false,
             excludedPackages = prefs[Keys.EXCLUDED_PACKAGES] ?: emptySet(),
             favoriteIds = (prefs[Keys.FAVORITE_IDS] ?: emptySet())
                 .mapNotNull { it.toLongOrNull() }
@@ -156,6 +158,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAutoStartOnBoot(enabled: Boolean) {
         context.clipIslandDataStore.edit { it[Keys.AUTO_START_ON_BOOT] = enabled }
+    }
+
+    suspend fun setHideFromRecents(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.HIDE_FROM_RECENTS] = enabled }
     }
 
     suspend fun setExcludedPackages(packages: Set<String>) {

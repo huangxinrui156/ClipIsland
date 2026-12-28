@@ -91,6 +91,7 @@ data class IslandSettings(
     val defaultCategory: ImageCategory = ImageCategory.SCREENSHOTS,
     val autoHideInLandscape: Boolean = true,
     val autoStartOnBoot: Boolean = false,
+    val hideFromRecents: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
     val favoriteIds: Set<Long> = emptySet(),
     val dragUriMode: DragUriMode = DragUriMode.PROXY_PROVIDER,
