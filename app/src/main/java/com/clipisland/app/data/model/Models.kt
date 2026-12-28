@@ -64,14 +64,26 @@ enum class AppThemeMode(val label: String) {
     LIGHT("浅色")
 }
 
+enum class IslandAnchorMode(val title: String, val subtitle: String) {
+    BELOW_STATUS_BAR(
+        "状态栏正下方（推荐）",
+        "完全避开时间/VPN/电量图标，点击 100% 灵敏"
+    ),
+    INSIDE_STATUS_BAR(
+        "挖孔内叠放（实验）",
+        "贴合摄像头挖孔，但部分系统状态栏会拦截点击或重叠图标"
+    )
+}
+
 data class IslandSettings(
     val islandEnabled: Boolean = false,
     val temporarilyHidden: Boolean = false,
     val offsetXdp: Float = 0f,
     val offsetYdp: Float = 0f,
-    val capsuleWidthDp: Float = 118f,
-    val capsuleHeightDp: Float = 34f,
-    val islandAlpha: Float = 0.96f,
+    val capsuleWidthDp: Float = 68f,
+    val capsuleHeightDp: Float = 24f,
+    val islandAlpha: Float = 0.92f,
+    val anchorMode: IslandAnchorMode = IslandAnchorMode.BELOW_STATUS_BAR,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val enableAnimations: Boolean = true,
     val enableHaptics: Boolean = true,

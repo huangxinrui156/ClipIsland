@@ -13,6 +13,7 @@ import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.collectAsState
@@ -30,6 +31,7 @@ import com.clipisland.app.core.MediaAccessLevel
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.data.model.DragDiagnosticRecord
 import com.clipisland.app.data.model.ImageItem
+import com.clipisland.app.data.model.IslandAnchorMode
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.OverlayDragMode
 import com.clipisland.app.overlay.ui.IslandOverlayRoot
@@ -192,8 +194,13 @@ class IslandOverlayController(
             layoutParams = params
             isAttached = true
             applyEffectiveVisibility()
+            val anchorLabel = if (initialSettings.anchorMode == IslandAnchorMode.BELOW_STATUS_BAR) {
+                "状态栏下方"
+            } else {
+                "挖孔内"
+            }
             container.overlayStatusMessage.value =
-                "悬浮窗已挂载 (${params.width}x${params.height} @ y=${params.y})"
+                "悬浮窗已挂载 ($anchorLabel · y=${params.y}px)"
         }.onFailure { err ->
             val msg = "悬浮窗挂载失败: ${err.javaClass.simpleName}: ${err.message}"
             container.overlayStatusMessage.value = msg
@@ -491,9 +498,14 @@ class IslandOverlayController(
         }
         val heightPx = WindowManager.LayoutParams.WRAP_CONTENT
 
-        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val baseFlags = if (settings.anchorMode == IslandAnchorMode.INSIDE_STATUS_BAR && mode != IslandMode.EXPANDED) {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        }
 
         val flags = when (mode) {
             IslandMode.DRAGGING -> {
@@ -514,6 +526,21 @@ class IslandOverlayController(
             }
         }
 
+        val statusBarHeightPx = computeStatusBarHeightPx()
+        val yPx = when {
+            mode == IslandMode.EXPANDED -> {
+                (statusBarHeightPx + (6f * density).roundToInt() +
+                    (settings.offsetYdp * density).roundToInt().coerceAtLeast(0))
+            }
+            settings.anchorMode == IslandAnchorMode.BELOW_STATUS_BAR -> {
+                (statusBarHeightPx + (4f * density).roundToInt() +
+                    (settings.offsetYdp * density).roundToInt()).coerceAtLeast(0)
+            }
+            else -> {
+                (baseCutoutYpx + (settings.offsetYdp * density).roundToInt()).coerceAtLeast(0)
+            }
+        }
+
         return WindowManager.LayoutParams(
             widthPx,
             heightPx,
@@ -523,13 +550,32 @@ class IslandOverlayController(
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = (settings.offsetXdp * density).roundToInt()
-            y = (baseCutoutYpx + (settings.offsetYdp * density).roundToInt()).coerceAtLeast(0)
+            y = yPx
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 fitInsetsTypes = 0
             }
         }
+    }
+
+    private fun computeStatusBarHeightPx(): Int {
+        val density = uiContext.resources.displayMetrics.density
+        val fallback = (38f * density).roundToInt()
+        val resHeight = runCatching {
+            val resId = uiContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) uiContext.resources.getDimensionPixelSize(resId) else 0
+        }.getOrDefault(0)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return if (resHeight > 0) resHeight else fallback
+        }
+        val insetHeight = runCatching {
+            val insets = windowManager.currentWindowMetrics.windowInsets
+            val barTop = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            val cutoutTop = insets.displayCutout?.safeInsetTop ?: 0
+            maxOf(barTop, cutoutTop)
+        }.getOrDefault(0)
+        return maxOf(insetHeight, resHeight).takeIf { it > 0 } ?: fallback
     }
 
     private fun computeDefaultCutoutTopPx(): Int {

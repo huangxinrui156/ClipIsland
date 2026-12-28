@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class ClipIslandApp : Application() {
     lateinit var container: AppContainer
@@ -29,4 +30,10 @@ class AppContainer(val application: Application) {
     val diagnosticsStore: DragDiagnosticsStore = DragDiagnosticsStore()
     val dragThumbnailCache: DragThumbnailCache = DragThumbnailCache(application)
     val overlayStatusMessage: MutableStateFlow<String?> = MutableStateFlow(null)
+
+    init {
+        appScope.launch {
+            settingsRepository.migrateGeometryIfNeeded()
+        }
+    }
 }

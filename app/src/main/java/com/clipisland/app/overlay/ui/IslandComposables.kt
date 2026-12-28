@@ -254,43 +254,34 @@ private fun IslandCollapsedCapsule(
         label = "capsule_height"
     )
 
-    val capsuleBg = Color(0xFF070709).copy(alpha = settings.islandAlpha.coerceIn(0.75f, 1.0f))
+    val capsuleBg = Color(0xFF14161B).copy(alpha = settings.islandAlpha.coerceIn(0.72f, 0.98f))
     val borderBrush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.24f),
-            Color.White.copy(alpha = 0.06f)
+            Color.White.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.08f)
         )
     )
 
+    // 移除与 clickable 竞争的垂直滑动手势，确保轻点胶囊 100% 立即弹出图片面板
     Box(
         modifier = Modifier
             .shadow(
-                elevation = if (isPeeking || hasBanner) 14.dp else 6.dp,
+                elevation = if (isPeeking || hasBanner) 10.dp else 3.dp,
                 shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.6f),
-                spotColor = Color.Black.copy(alpha = 0.6f)
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = Color.Black.copy(alpha = 0.35f)
             )
             .width(width)
             .height(height)
             .clip(CircleShape)
             .background(capsuleBg)
-            .border(BorderStroke(0.75.dp, borderBrush), CircleShape)
+            .border(BorderStroke(0.6.dp, borderBrush), CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
             )
-            .pointerInput(Unit) {
-                var dragged = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { dragged = 0f },
-                    onVerticalDrag = { _, delta -> dragged += delta },
-                    onDragEnd = {
-                        if (dragged < -28f) onSwipeUp()
-                    }
-                )
-            }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -359,31 +350,33 @@ private fun IslandCollapsedCapsule(
                 }
             }
             else -> {
-                // Sleek minimal Dynamic Island idle indicators positioned around front camera zone
+                // 极简精致的待机胶囊：图标 + 轻巧字样，不与状态栏图标混淆或抢戏
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF4F8CFF).copy(alpha = 0.9f))
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = "展开剪贴岛",
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(12.dp)
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(20.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF34D399).copy(alpha = 0.8f))
-                    )
+                    if (settings.capsuleWidthDp >= 60f) {
+                        Text(
+                            text = "剪贴",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF4F8CFF))
+                        )
+                    }
                 }
             }
         }
@@ -755,15 +748,8 @@ fun ExpandedIslandPanel(
                                             } else {
                                                 listOf(item)
                                             }
-                                            val thumb = getCachedThumbnail(dragList.first().id)
-                                            if (thumb != null) {
-                                                onStartDrag(view, dragList, thumb)
-                                            } else {
-                                                scope.launch {
-                                                    val loaded = preloadThumbnail(dragList.first())
-                                                    onStartDrag(view, dragList, loaded)
-                                                }
-                                            }
+                                            // 同步发起 startDragAndDrop，避免协程延迟错过系统触控窗口
+                                            onStartDrag(view, dragList, getCachedThumbnail(dragList.first().id))
                                         }
                                     )
                                 }
@@ -796,15 +782,8 @@ fun ExpandedIslandPanel(
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
                                         val first = selectedItems.firstOrNull() ?: return@detectDragGesturesAfterLongPress
-                                        val cached = getCachedThumbnail(first.id)
-                                        if (cached != null) {
-                                            onStartDrag(view, selectedItems, cached)
-                                        } else {
-                                            scope.launch {
-                                                val loaded = preloadThumbnail(first)
-                                                onStartDrag(view, selectedItems, loaded)
-                                            }
-                                        }
+                                        // 同步发起 startDragAndDrop，确保长按手势立即进入系统拖放通道
+                                        onStartDrag(view, selectedItems, getCachedThumbnail(first.id))
                                     },
                                     onDrag = { _, _ -> }
                                 )
@@ -923,6 +902,9 @@ private fun IslandImageTile(
     onStartDrag: () -> Unit
 ) {
     val context = LocalContext.current
+    LaunchedEffect(item.id) {
+        onPreload()
+    }
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,

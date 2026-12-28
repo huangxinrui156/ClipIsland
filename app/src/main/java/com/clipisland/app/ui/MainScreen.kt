@@ -93,6 +93,7 @@ import com.clipisland.app.data.model.AppThemeMode
 import com.clipisland.app.data.model.DragDiagnosticRecord
 import com.clipisland.app.data.model.DragUriMode
 import com.clipisland.app.data.model.ImageCategory
+import com.clipisland.app.data.model.IslandAnchorMode
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.LaunchableAppInfo
 import com.clipisland.app.data.model.OverlayDragMode
@@ -638,6 +639,20 @@ private fun SettingsTab(
 
         item {
             SectionCard(title = "灵动岛位置与尺寸（实时预览）") {
+                Text(
+                    text = "停靠位置",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                IslandAnchorMode.entries.forEach { anchor ->
+                    RadioRow(
+                        selected = settings.anchorMode == anchor,
+                        title = anchor.title,
+                        subtitle = anchor.subtitle,
+                        onClick = { scope.launch { container.settingsRepository.setAnchorMode(anchor) } }
+                    )
+                }
+                HorizontalDividerSoft()
                 LabeledSlider(
                     label = "水平偏移",
                     valueText = "${settings.offsetXdp.toInt()} dp",
@@ -646,24 +661,24 @@ private fun SettingsTab(
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(offsetXdp = it) } }
                 )
                 LabeledSlider(
-                    label = "垂直偏移（相对挖孔）",
+                    label = "垂直偏移",
                     valueText = "${settings.offsetYdp.toInt()} dp",
                     value = settings.offsetYdp,
-                    valueRange = -12f..48f,
+                    valueRange = -40f..60f,
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(offsetYdp = it) } }
                 )
                 LabeledSlider(
                     label = "胶囊宽度",
                     valueText = "${settings.capsuleWidthDp.toInt()} dp",
                     value = settings.capsuleWidthDp,
-                    valueRange = 80f..200f,
+                    valueRange = 44f..160f,
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(widthDp = it) } }
                 )
                 LabeledSlider(
                     label = "胶囊高度",
                     valueText = "${settings.capsuleHeightDp.toInt()} dp",
                     value = settings.capsuleHeightDp,
-                    valueRange = 26f..48f,
+                    valueRange = 20f..42f,
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(heightDp = it) } }
                 )
                 LabeledSlider(
@@ -676,17 +691,18 @@ private fun SettingsTab(
                 TextButton(
                     onClick = {
                         scope.launch {
+                            container.settingsRepository.setAnchorMode(IslandAnchorMode.BELOW_STATUS_BAR)
                             container.settingsRepository.updateGeometry(
                                 offsetXdp = 0f,
                                 offsetYdp = 0f,
-                                widthDp = 118f,
-                                heightDp = 34f,
-                                alpha = 0.96f
+                                widthDp = 68f,
+                                heightDp = 24f,
+                                alpha = 0.92f
                             )
                         }
                     }
                 ) {
-                    Text("恢复默认居中对齐挖孔")
+                    Text("恢复默认（状态栏下方居中 · 不挡图标）")
                 }
             }
         }

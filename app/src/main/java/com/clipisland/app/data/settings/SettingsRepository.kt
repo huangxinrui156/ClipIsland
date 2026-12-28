@@ -6,12 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.clipisland.app.data.model.AppThemeMode
 import com.clipisland.app.data.model.DragUriMode
 import com.clipisland.app.data.model.ImageCategory
+import com.clipisland.app.data.model.IslandAnchorMode
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.OverlayDragMode
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +33,8 @@ class SettingsRepository(private val context: Context) {
         val CAPSULE_WIDTH_DP = floatPreferencesKey("capsule_width_dp")
         val CAPSULE_HEIGHT_DP = floatPreferencesKey("capsule_height_dp")
         val ISLAND_ALPHA = floatPreferencesKey("island_alpha")
+        val ANCHOR_MODE = stringPreferencesKey("anchor_mode")
+        val GEOMETRY_SCHEMA_VERSION = intPreferencesKey("geometry_schema_version")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ENABLE_ANIMATIONS = booleanPreferencesKey("enable_animations")
         val ENABLE_HAPTICS = booleanPreferencesKey("enable_haptics")
@@ -50,9 +54,10 @@ class SettingsRepository(private val context: Context) {
             temporarilyHidden = prefs[Keys.TEMPORARILY_HIDDEN] ?: false,
             offsetXdp = prefs[Keys.OFFSET_X_DP] ?: 0f,
             offsetYdp = prefs[Keys.OFFSET_Y_DP] ?: 0f,
-            capsuleWidthDp = prefs[Keys.CAPSULE_WIDTH_DP] ?: 118f,
-            capsuleHeightDp = prefs[Keys.CAPSULE_HEIGHT_DP] ?: 34f,
-            islandAlpha = prefs[Keys.ISLAND_ALPHA] ?: 0.96f,
+            capsuleWidthDp = prefs[Keys.CAPSULE_WIDTH_DP] ?: 68f,
+            capsuleHeightDp = prefs[Keys.CAPSULE_HEIGHT_DP] ?: 24f,
+            islandAlpha = prefs[Keys.ISLAND_ALPHA] ?: 0.92f,
+            anchorMode = parseEnum(prefs[Keys.ANCHOR_MODE], IslandAnchorMode.BELOW_STATUS_BAR),
             themeMode = parseEnum(prefs[Keys.THEME_MODE], AppThemeMode.SYSTEM),
             enableAnimations = prefs[Keys.ENABLE_ANIMATIONS] ?: true,
             enableHaptics = prefs[Keys.ENABLE_HAPTICS] ?: true,
@@ -92,10 +97,36 @@ class SettingsRepository(private val context: Context) {
     ) {
         context.clipIslandDataStore.edit { prefs ->
             offsetXdp?.let { prefs[Keys.OFFSET_X_DP] = it.coerceIn(-120f, 120f) }
-            offsetYdp?.let { prefs[Keys.OFFSET_Y_DP] = it.coerceIn(-16f, 60f) }
-            widthDp?.let { prefs[Keys.CAPSULE_WIDTH_DP] = it.coerceIn(72f, 220f) }
-            heightDp?.let { prefs[Keys.CAPSULE_HEIGHT_DP] = it.coerceIn(24f, 52f) }
+            offsetYdp?.let { prefs[Keys.OFFSET_Y_DP] = it.coerceIn(-40f, 60f) }
+            widthDp?.let { prefs[Keys.CAPSULE_WIDTH_DP] = it.coerceIn(44f, 180f) }
+            heightDp?.let { prefs[Keys.CAPSULE_HEIGHT_DP] = it.coerceIn(20f, 44f) }
             alpha?.let { prefs[Keys.ISLAND_ALPHA] = it.coerceIn(0.65f, 1.0f) }
+        }
+    }
+
+    suspend fun setAnchorMode(mode: IslandAnchorMode) {
+        context.clipIslandDataStore.edit {
+            it[Keys.ANCHOR_MODE] = mode.name
+            it[Keys.GEOMETRY_SCHEMA_VERSION] = CURRENT_GEOMETRY_SCHEMA
+        }
+    }
+
+    /**
+     * 一次性迁移旧版 (v0.1.0/v0.1.1) 偏大且叠在状态栏内的默认几何参数，
+     * 保留用户的开关、收藏与排除应用列表。
+     */
+    suspend fun migrateGeometryIfNeeded() {
+        context.clipIslandDataStore.edit { prefs ->
+            val current = prefs[Keys.GEOMETRY_SCHEMA_VERSION] ?: 1
+            if (current < CURRENT_GEOMETRY_SCHEMA) {
+                prefs[Keys.OFFSET_X_DP] = 0f
+                prefs[Keys.OFFSET_Y_DP] = 0f
+                prefs[Keys.CAPSULE_WIDTH_DP] = 68f
+                prefs[Keys.CAPSULE_HEIGHT_DP] = 24f
+                prefs[Keys.ISLAND_ALPHA] = 0.92f
+                prefs[Keys.ANCHOR_MODE] = IslandAnchorMode.BELOW_STATUS_BAR.name
+                prefs[Keys.GEOMETRY_SCHEMA_VERSION] = CURRENT_GEOMETRY_SCHEMA
+            }
         }
     }
 
@@ -161,5 +192,9 @@ class SettingsRepository(private val context: Context) {
     private inline fun <reified T : Enum<T>> parseEnum(raw: String?, default: T): T {
         if (raw == null) return default
         return runCatching { enumValueOf<T>(raw) }.getOrDefault(default)
+    }
+
+    companion object {
+        const val CURRENT_GEOMETRY_SCHEMA = 2
     }
 }
