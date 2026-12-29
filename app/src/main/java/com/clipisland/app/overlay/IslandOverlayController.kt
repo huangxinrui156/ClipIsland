@@ -79,6 +79,7 @@ class IslandOverlayController(
     private var composeView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isAttached = false
+    val isExpanded: Boolean get() = modeFlow.value == IslandMode.EXPANDED
 
     private var currentDragItems: List<ImageItem> = emptyList()
     private var peekDismissJob: Job? = null
@@ -580,6 +581,17 @@ class IslandOverlayController(
         val view = rootView ?: return
         if (!isAttached) return
         val updated = buildLayoutParams(mode, settingsFlow.value)
+        val current = layoutParams
+        if (current != null &&
+            current.x == updated.x &&
+            current.y == updated.y &&
+            current.width == updated.width &&
+            current.height == updated.height &&
+            current.flags == updated.flags &&
+            current.gravity == updated.gravity
+        ) {
+            return
+        }
         layoutParams = updated
         runCatching { windowManager.updateViewLayout(view, updated) }
             .onFailure { err ->

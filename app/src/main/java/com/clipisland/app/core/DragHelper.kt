@@ -126,7 +126,9 @@ object DragHelper {
             true
         } catch (e: RuntimeException) {
             android.util.Log.w("ClipIsland", "剪贴板写入失败", e)
-            Toast.makeText(context, "复制失败，请检查照片权限或改用分享", Toast.LENGTH_SHORT).show()
+            if (!automatic) {
+                Toast.makeText(context, "复制失败，请检查照片权限或改用分享", Toast.LENGTH_SHORT).show()
+            }
             false
         }
     }

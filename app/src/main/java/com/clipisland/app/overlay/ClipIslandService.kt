@@ -37,7 +37,7 @@ class ClipIslandService : LifecycleService() {
         running.value = true
         createNotificationChannel()
         val fgsStarted = runCatching {
-            startAsForeground(temporarilyHidden = false)
+            startAsForeground(latestSettings)
             true
         }.getOrDefault(false)
 
@@ -63,7 +63,10 @@ class ClipIslandService : LifecycleService() {
         foregroundAppMonitor = monitor
 
         container.mediaRepository.canObserveScreenshot = {
-            latestSettings.islandEnabled && !latestSettings.temporarilyHidden && !monitor.shouldHide.value
+            shouldObserveScreenshots(latestSettings, monitor.shouldHide.value)
+        }
+        container.mediaRepository.isPanelExpanded = {
+            overlayController?.isExpanded == true
         }
         container.mediaRepository.startObserving()
 
@@ -71,42 +74,62 @@ class ClipIslandService : LifecycleService() {
             container.settingsRepository.settingsFlow.collect { settings ->
                 val old = latestSettings
                 latestSettings = settings
-                if (!settings.islandEnabled) {
+                if (!shouldRunService(settings)) {
                     controller.detach()
+                    KeepAliveScheduler.cancelAll(this@ClipIslandService)
                     stopSelf()
                     return@collect
                 }
-                if (PermissionHelper.canDrawOverlays(this@ClipIslandService)) {
-                    controller.attach(settings)
+                KeepAliveScheduler.schedulePeriodic(this@ClipIslandService)
+                if (shouldShowOverlay(settings)) {
+                    if (PermissionHelper.canDrawOverlays(this@ClipIslandService)) {
+                        controller.attach(settings)
+                        controller.updateSettings(settings)
+                    } else {
+                        container.overlayStatusMessage.value = "缺少悬浮窗权限，请先在首页授权"
+                    }
+                    controller.setHiddenByLandscape(
+                        settings.autoHideInLandscape &&
+                            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    )
                 } else {
-                    container.overlayStatusMessage.value = "缺少悬浮窗权限，请先在首页授权"
+                    controller.detach()
                 }
-                controller.updateSettings(settings)
-                monitor.updateExcludedPackages(if (settings.temporarilyHidden) emptySet() else settings.excludedPackages)
-                controller.setHiddenByLandscape(
-                    settings.autoHideInLandscape &&
-                        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                monitor.updateExcludedPackages(
+                    if (shouldMonitorExcludedApps(settings)) settings.excludedPackages else emptySet()
                 )
-                if (old.temporarilyHidden != settings.temporarilyHidden) runCatching { updateNotification(settings.temporarilyHidden) }
+                if (old.islandEnabled != settings.islandEnabled ||
+                    old.temporarilyHidden != settings.temporarilyHidden ||
+                    old.autoCopyScreenshot != settings.autoCopyScreenshot
+                ) {
+                    runCatching { updateNotification(settings) }
+                }
             }
         }
 
         lifecycleScope.launch {
             container.mediaRepository.newScreenshots.collect { screenshot ->
                 val initial = latestSettings
-                if (!initial.islandEnabled || initial.temporarilyHidden ||
-                    !monitor.permitsCopy(initial.excludedPackages)) return@collect
+                val canCopyInitial = shouldAutoCopyScreenshot(initial, monitor.shouldHide.value)
+                val canPeekInitial = initial.islandEnabled && !initial.temporarilyHidden && !monitor.shouldHide.value
+                if (!canCopyInitial && !canPeekInitial) return@collect
+                if (!monitor.permitsCopy(initial.excludedPackages)) return@collect
                 val s = latestSettings
-                if (s.excludedPackages != initial.excludedPackages || !s.islandEnabled ||
-                    s.temporarilyHidden || monitor.shouldHide.value) return@collect
-                if (s.autoCopyScreenshot && initial.autoCopyScreenshot &&
+                if (s.excludedPackages != initial.excludedPackages || monitor.shouldHide.value) return@collect
+                if (shouldAutoCopyScreenshot(s, monitor.shouldHide.value) &&
                     PermissionHelper.getMediaAccessLevel(this@ClipIslandService) ==
                         com.clipisland.app.core.MediaAccessLevel.FULL
                 ) {
-                    DragHelper.copyImagesToClipboard(this@ClipIslandService, listOf(screenshot),
-                        s.dragUriMode, automatic = true)
+                    DragHelper.copyImagesToClipboard(
+                        this@ClipIslandService,
+                        listOf(screenshot),
+                        s.dragUriMode,
+                        automatic = true
+                    )
                 }
-                controller.onNewScreenshot(screenshot)
+                if (s.islandEnabled && !s.temporarilyHidden) {
+                    controller.onNewScreenshot(screenshot)
+                }
             }
         }
 
@@ -126,11 +149,28 @@ class ClipIslandService : LifecycleService() {
         val container = (application as ClipIslandApp).container
         when (intent?.action) {
             ACTION_STOP -> {
+                KeepAliveScheduler.cancelAll(this)
                 lifecycleScope.launch {
                     container.settingsRepository.setIslandEnabled(false)
+                    container.settingsRepository.setAutoCopy(false)
                     stopSelf()
                 }
                 return START_NOT_STICKY
+            }
+            ACTION_SHOW_ISLAND -> {
+                if (PermissionHelper.canDrawOverlays(this)) {
+                    lifecycleScope.launch {
+                        container.settingsRepository.setIslandEnabled(true)
+                        container.settingsRepository.setTemporarilyHidden(false)
+                    }
+                } else {
+                    runCatching {
+                        startActivity(
+                            Intent(this, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                    }
+                }
             }
             ACTION_TOGGLE_HIDE -> {
                 lifecycleScope.launch {
@@ -141,14 +181,22 @@ class ClipIslandService : LifecycleService() {
             ACTION_REFRESH -> {
                 container.mediaRepository.refresh()
                 val controller = overlayController
-                if (controller != null && latestSettings.islandEnabled && PermissionHelper.canDrawOverlays(this)) {
+                if (controller != null && shouldShowOverlay(latestSettings) && PermissionHelper.canDrawOverlays(this)) {
                     controller.attach(latestSettings)
                     controller.updateSettings(latestSettings)
                 }
             }
         }
-        // 使用 START_NOT_STICKY 防止异常崩溃后系统不断拉起服务形成闪退循环
-        return START_NOT_STICKY
+        // 使用 START_STICKY 增强被系统回收后的存活能力；崩溃循环由 CrashGuard 阻断
+        return if (!blockedByCrash && shouldRunService(latestSettings)) START_STICKY else START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!blockedByCrash && shouldRunService(latestSettings)) {
+            KeepAliveScheduler.scheduleImmediateRecovery(applicationContext)
+            KeepAliveScheduler.schedulePeriodic(applicationContext)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -167,6 +215,7 @@ class ClipIslandService : LifecycleService() {
             (application as ClipIslandApp).container.mediaRepository.apply {
                 stopObserving()
                 canObserveScreenshot = { false }
+                isPanelExpanded = { false }
             }
             (application as ClipIslandApp).container.dragThumbnailCache.clear()
         }
@@ -188,8 +237,8 @@ class ClipIslandService : LifecycleService() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun startAsForeground(temporarilyHidden: Boolean) {
-        val notification = buildNotification(temporarilyHidden)
+    private fun startAsForeground(settings: IslandSettings) {
+        val notification = buildNotification(settings)
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
@@ -198,24 +247,33 @@ class ClipIslandService : LifecycleService() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
     }
 
-    private fun updateNotification(temporarilyHidden: Boolean) {
+    private fun updateNotification(settings: IslandSettings) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(temporarilyHidden))
+        nm.notify(NOTIFICATION_ID, buildNotification(settings))
     }
 
-    private fun buildNotification(temporarilyHidden: Boolean): Notification {
+    private fun buildNotification(settings: IslandSettings): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val toggleIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, ClipIslandService::class.java).setAction(ACTION_TOGGLE_HIDE),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val firstActionIntent = if (!settings.islandEnabled) {
+            PendingIntent.getService(
+                this,
+                3,
+                Intent(this, ClipIslandService::class.java).setAction(ACTION_SHOW_ISLAND),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            PendingIntent.getService(
+                this,
+                1,
+                Intent(this, ClipIslandService::class.java).setAction(ACTION_TOGGLE_HIDE),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
         val stopIntent = PendingIntent.getService(
             this,
             2,
@@ -223,10 +281,18 @@ class ClipIslandService : LifecycleService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val statusText = if (temporarilyHidden) {
-            "灵动岛已临时隐藏 · 点击通知栏按钮恢复"
-        } else {
-            "灵动岛运行中 · 正在本地监听新截图"
+        val statusText = when {
+            settings.islandEnabled && !settings.temporarilyHidden ->
+                if (settings.autoCopyScreenshot) "灵动岛运行中 · 自动复制新截图已开启" else "灵动岛运行中 · 点击胶囊快速选图"
+            settings.islandEnabled && settings.temporarilyHidden ->
+                if (settings.autoCopyScreenshot) "灵动岛已隐藏 · 后台自动复制仍运行中" else "灵动岛已临时隐藏 · 点击通知栏按钮恢复"
+            else -> "仅后台自动复制截图 · 灵动岛已关闭"
+        }
+
+        val firstActionLabel = when {
+            !settings.islandEnabled -> "显示灵动岛"
+            settings.temporarilyHidden -> "恢复显示"
+            else -> "临时隐藏"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -234,15 +300,13 @@ class ClipIslandService : LifecycleService() {
             .setContentTitle(getString(R.string.app_name))
             .setContentText(statusText)
             .setContentIntent(openAppIntent)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
-                0,
-                if (temporarilyHidden) "恢复显示" else "临时隐藏",
-                toggleIntent
-            )
-            .addAction(0, "停止", stopIntent)
+            .addAction(0, firstActionLabel, firstActionIntent)
+            .addAction(0, "全部停止", stopIntent)
             .build()
     }
 
@@ -251,6 +315,7 @@ class ClipIslandService : LifecycleService() {
         private const val NOTIFICATION_ID = 1001
 
         const val ACTION_TOGGLE_HIDE = "com.clipisland.app.action.TOGGLE_HIDE"
+        const val ACTION_SHOW_ISLAND = "com.clipisland.app.action.SHOW_ISLAND"
         const val ACTION_STOP = "com.clipisland.app.action.STOP"
         const val ACTION_REFRESH = "com.clipisland.app.action.REFRESH"
 

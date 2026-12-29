@@ -2,23 +2,28 @@ package com.clipisland.app.core
 
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 低功耗前台应用监听器：
  * 仅在用户设置了“指定应用自动隐藏”包名且已授予使用情况访问权限时运行，
- * 并在息屏时自动跳过查询。
+ * 并通过亮/息屏广播在息屏时彻底挂起协程，零后台轮询唤醒。
  */
 class ForegroundAppMonitor(
     private val context: Context,
@@ -27,9 +32,20 @@ class ForegroundAppMonitor(
     private val _shouldHide = MutableStateFlow(false)
     val shouldHide: StateFlow<Boolean> = _shouldHide.asStateFlow()
 
+    private val screenInteractive = MutableStateFlow(true)
+    private var receiverRegistered = false
     private var job: Job? = null
     private var watched = emptySet<String>()
     private var lastForegroundPkg: String? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenInteractive.value = false
+                Intent.ACTION_SCREEN_ON -> screenInteractive.value = true
+            }
+        }
+    }
 
     fun updateExcludedPackages(excludedPackages: Set<String>) {
         if (excludedPackages == watched) return
@@ -39,12 +55,17 @@ class ForegroundAppMonitor(
             _shouldHide.value = false
             return
         }
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        screenInteractive.value = pm?.isInteractive ?: true
+        registerScreenReceiver()
         job?.cancel()
         job = scope.launch {
             while (isActive) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val interactive = pm?.isInteractive ?: true
-                if (interactive && PermissionHelper.hasUsageStatsPermission(context)) {
+                if (!screenInteractive.value) {
+                    screenInteractive.first { it }
+                    continue
+                }
+                if (PermissionHelper.hasUsageStatsPermission(context)) {
                     val pkg = withContext(Dispatchers.IO) { queryTopPackage() }
                     if (pkg != null) {
                         lastForegroundPkg = pkg
@@ -53,7 +74,7 @@ class ForegroundAppMonitor(
                     _shouldHide.value = current != null &&
                         current != context.packageName &&
                         current in excludedPackages
-                } else if (!PermissionHelper.hasUsageStatsPermission(context)) {
+                } else {
                     _shouldHide.value = false
                 }
                 delay(POLL_INTERVAL_MS)
@@ -65,6 +86,30 @@ class ForegroundAppMonitor(
         job?.cancel()
         job = null
         lastForegroundPkg = null
+        unregisterScreenReceiver()
+    }
+
+    private fun registerScreenReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            receiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!receiverRegistered) return
+        runCatching { context.unregisterReceiver(screenReceiver) }
+        receiverRegistered = false
     }
 
     // 截图写入有延迟。保守检查刚切走的应用，无法确认时不自动复制。
@@ -103,7 +148,7 @@ class ForegroundAppMonitor(
     }
 
     companion object {
-        private const val POLL_INTERVAL_MS = 1500L
+        private const val POLL_INTERVAL_MS = 2000L
         private const val LOOKBACK_MS = 15_000L
     }
 }

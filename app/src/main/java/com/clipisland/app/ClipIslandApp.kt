@@ -1,6 +1,13 @@
 package com.clipisland.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
+import coil3.request.allowRgb565
+import coil3.size.Precision
 import com.clipisland.app.core.CrashGuard
 import com.clipisland.app.data.diagnostics.DragDiagnosticsStore
 import com.clipisland.app.data.media.DragThumbnailCache
@@ -12,7 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-class ClipIslandApp : Application() {
+class ClipIslandApp : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
@@ -20,6 +27,27 @@ class ClipIslandApp : Application() {
         CrashGuard.install(this)
         super.onCreate()
         container = AppContainer(this)
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.12)
+                    .build()
+            }
+            .diskCache(null)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && ::container.isInitialized) {
+            container.dragThumbnailCache.clear()
+            SingletonImageLoader.get(this).memoryCache?.clear()
+        }
     }
 }
 

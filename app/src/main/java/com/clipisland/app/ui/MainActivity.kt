@@ -14,17 +14,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.clipisland.app.ClipIslandApp
+import com.clipisland.app.core.CrashGuard
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.core.RecentsHelper
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.overlay.ClipIslandService
+import com.clipisland.app.overlay.shouldRunService
 import com.clipisland.app.ui.theme.ClipIslandTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -41,6 +46,7 @@ class MainActivity : ComponentActivity() {
             var resumeTick by remember { mutableIntStateOf(0) }
             val latestHideFromRecents by rememberUpdatedState(settings.hideFromRecents)
             val lifecycleOwner = LocalLifecycleOwner.current
+            val scope = rememberCoroutineScope()
 
             LaunchedEffect(settings.hideFromRecents) {
                 RecentsHelper.applyExcludeFromRecents(this@MainActivity, settings.hideFromRecents)
@@ -60,7 +66,19 @@ class MainActivity : ComponentActivity() {
                                     this@MainActivity,
                                     ClipIslandService.ACTION_REFRESH
                                 )
-                            } else container.mediaRepository.refresh()
+                            } else {
+                                container.mediaRepository.refresh()
+                                if (!CrashGuard.shouldBlockAutoStart(this@MainActivity)) {
+                                    scope.launch {
+                                        val latest = container.settingsRepository.settingsFlow.first()
+                                        val canRevive = shouldRunService(latest) &&
+                                            (!latest.islandEnabled || PermissionHelper.canDrawOverlays(this@MainActivity))
+                                        if (canRevive) {
+                                            runCatching { ClipIslandService.start(this@MainActivity) }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Lifecycle.Event.ON_STOP -> {
                             RecentsHelper.applyExcludeFromRecents(

@@ -19,8 +19,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- 开机自启与触觉反馈 -->
+    <!-- 开机自启、电池优化白名单与触觉反馈 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- 可选：指定应用自动隐藏 -->
@@ -94,6 +95,16 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".overlay.KeepAliveJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".receiver.ServiceKeepAliveReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <receiver
             android:name=".receiver.BootCompletedReceiver"
             android:enabled="true"
@@ -101,6 +112,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 

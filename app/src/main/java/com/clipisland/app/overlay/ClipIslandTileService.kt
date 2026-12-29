@@ -3,6 +3,7 @@ package com.clipisland.app.overlay
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.clipisland.app.ClipIslandApp
+import com.clipisland.app.core.CrashGuard
 import com.clipisland.app.core.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +21,19 @@ class ClipIslandTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
-        syncTileState()
+        val container = (application as ClipIslandApp).container
+        scope.launch {
+            val settings = container.settingsRepository.settingsFlow.first()
+            if (!ClipIslandService.isRunning &&
+                !CrashGuard.shouldBlockAutoStart(this@ClipIslandTileService) &&
+                shouldRunService(settings) &&
+                (PermissionHelper.canDrawOverlays(this@ClipIslandTileService) ||
+                    PermissionHelper.isIgnoringBatteryOptimizations(this@ClipIslandTileService))
+            ) {
+                runCatching { ClipIslandService.start(this@ClipIslandTileService) }
+            }
+            syncTileState()
+        }
     }
 
     override fun onClick() {
@@ -28,9 +41,10 @@ class ClipIslandTileService : TileService() {
         val container = (application as ClipIslandApp).container
         scope.launch {
             val settings = container.settingsRepository.settingsFlow.first()
-            if (!ClipIslandService.isRunning) {
+            if (!ClipIslandService.isRunning || !settings.islandEnabled) {
                 if (PermissionHelper.canDrawOverlays(this@ClipIslandTileService)) {
                     container.settingsRepository.setIslandEnabled(true)
+                    container.settingsRepository.setTemporarilyHidden(false)
                     ClipIslandService.start(this@ClipIslandTileService)
                 }
             } else {

@@ -56,6 +56,7 @@ class MediaRepository(
     private var gate = ScreenshotGate()
     private var eventStart = 0L
     var canObserveScreenshot: () -> Boolean = { true }
+    var isPanelExpanded: () -> Boolean = { false }
     private var blocked = false
 
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -89,25 +90,33 @@ class MediaRepository(
         val activeGate = gate
         debounceJob = scope.launch(Dispatchers.Main.immediate) {
             changeSignals
-                .debounce(350L)
+                .debounce(200L)
                 .collect {
                     val start = eventStart
                     val skip = blocked
                     eventStart = 0L
                     blocked = false
                     queryLock.withLock {
-                        val newest = refreshInternal().firstOrNull()
+                        val newest = queryLatestScreenshots(limit = 10).firstOrNull()
                         if (token == session && newest != null &&
                             activeGate.accept(newest.id, newest.dateAddedSec, start) &&
                             ScreenshotGate.isScreenshotFolder(newest.relativePath) &&
                             !skip && canObserveScreenshot()
-                        ) _newScreenshots.tryEmit(newest)
+                        ) {
+                            prependScreenshot(newest)
+                            _newScreenshots.tryEmit(newest)
+                        }
+                        if (token == session && isPanelExpanded()) {
+                            refreshInternal()
+                        }
                     }
                 }
         }
         scope.launch(Dispatchers.Main.immediate) {
             queryLock.withLock {
-                if (session == token) activeGate.seed(refreshInternal().map { it.id })
+                if (session == token) {
+                    activeGate.seed(queryLatestScreenshots(limit = 20).map { it.id })
+                }
             }
         }
     }
@@ -159,26 +168,42 @@ class MediaRepository(
                 .sortedByDescending { it.dateAddedSec }
         }
 
-    private suspend fun refreshInternal(): List<ImageItem> {
-        val allRecent = withContext(Dispatchers.IO) {
-            queryImages(limit = MAX_RECENT_ITEMS)
+    private suspend fun queryLatestScreenshots(limit: Int): List<ImageItem> =
+        withContext(Dispatchers.IO) {
+            queryImages(limit = limit).filter { it.isScreenshot }
         }
-        val screenshots = allRecent.filter { it.isScreenshot }
 
-        val albumMap = linkedMapOf<Long, MutableList<ImageItem>>()
-        for (item in allRecent) {
-            albumMap.getOrPut(item.bucketId) { mutableListOf() }.add(item)
+    private fun prependScreenshot(item: ImageItem) {
+        val currentScreenshots = _screenshotImages.value
+        if (currentScreenshots.none { it.id == item.id }) {
+            _screenshotImages.value = (listOf(item) + currentScreenshots).take(MAX_RECENT_ITEMS)
         }
-        val albumSummaries = albumMap.values.map { list ->
-            val first = list.first()
-            AlbumSummary(
-                bucketId = first.bucketId,
-                name = first.bucketName.ifBlank { "未命名相册" },
-                coverUri = first.mediaStoreUri,
-                count = list.size,
-                latestAddedSec = first.dateAddedSec
-            )
-        }.sortedByDescending { it.latestAddedSec }
+        val currentRecent = _recentImages.value
+        if (currentRecent.none { it.id == item.id }) {
+            _recentImages.value = (listOf(item) + currentRecent).take(MAX_RECENT_ITEMS)
+        }
+    }
+
+    private suspend fun refreshInternal(): List<ImageItem> {
+        val (allRecent, screenshots, albumSummaries) = withContext(Dispatchers.IO) {
+            val recent = queryImages(limit = MAX_RECENT_ITEMS)
+            val shots = recent.filter { it.isScreenshot }
+            val albumMap = linkedMapOf<Long, MutableList<ImageItem>>()
+            for (item in recent) {
+                albumMap.getOrPut(item.bucketId) { mutableListOf() }.add(item)
+            }
+            val summaries = albumMap.values.map { list ->
+                val first = list.first()
+                AlbumSummary(
+                    bucketId = first.bucketId,
+                    name = first.bucketName.ifBlank { "未命名相册" },
+                    coverUri = first.mediaStoreUri,
+                    count = list.size,
+                    latestAddedSec = first.dateAddedSec
+                )
+            }.sortedByDescending { it.latestAddedSec }
+            Triple(recent, shots, summaries)
+        }
 
         _recentImages.value = allRecent
         _screenshotImages.value = screenshots

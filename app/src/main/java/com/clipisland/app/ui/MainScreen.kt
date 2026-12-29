@@ -1,6 +1,7 @@
 package com.clipisland.app.ui
 
 import android.app.Activity
+import com.clipisland.app.BuildConfig
 import com.clipisland.app.R
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -184,7 +185,8 @@ private fun HomeTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val running = isServiceRunning && settings.islandEnabled
+    val islandActive = isServiceRunning && settings.islandEnabled
+    val backgroundCopyOnly = isServiceRunning && !settings.islandEnabled && settings.autoCopyScreenshot
     val overlayStatus by container.overlayStatusMessage.collectAsState()
     var lastCrash by remember { mutableStateOf(CrashGuard.readLastCrash(context)) }
 
@@ -206,7 +208,7 @@ private fun HomeTab(
                     PanelMode.TOP -> "面板靠上展开"
                 }
                 Text(
-                    text = "当前：${settings.panelMode.label}模式（$panelModeSummary） · v0.1.4",
+                    text = "当前：${settings.panelMode.label}模式（$panelModeSummary） · v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -305,7 +307,7 @@ private fun HomeTab(
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
-                                        if (running) MaterialTheme.colorScheme.primary
+                                        if (islandActive || backgroundCopyOnly) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.surfaceVariant
                                     ),
                                 contentAlignment = Alignment.Center
@@ -313,24 +315,27 @@ private fun HomeTab(
                                 Icon(
                                     imageVector = Icons.Rounded.Layers,
                                     contentDescription = null,
-                                    tint = if (running) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (islandActive || backgroundCopyOnly) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Column {
                                 Text(
                                     text = when {
-                                        running && settings.temporarilyHidden -> "服务运行中（已临时隐藏）"
-                                        running -> "灵动岛已开启"
+                                        islandActive && settings.temporarilyHidden -> "灵动岛已临时隐藏"
+                                        islandActive -> "灵动岛已开启"
+                                        backgroundCopyOnly -> "后台自动复制运行中"
                                         else -> "灵动岛未开启"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (running) {
-                                        "拖动胶囊换位置 · 轻点选图 · 长按拖放"
-                                    } else {
-                                        "先完成下方必要权限授权，再点击下方按钮"
+                                    text = when {
+                                        backgroundCopyOnly -> "灵动岛已关闭，新截图仍会自动复制到剪贴板"
+                                        islandActive && settings.temporarilyHidden ->
+                                            if (settings.autoCopyScreenshot) "后台自动复制仍运行中 · 点按钮随时恢复" else "拖动胶囊换位置 · 轻点选图 · 长按拖放"
+                                        islandActive -> "拖动胶囊换位置 · 轻点选图 · 长按拖放"
+                                        else -> "先完成下方必要权限授权，再点击下方按钮"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -357,11 +362,14 @@ private fun HomeTab(
                     ) {
                         Button(
                             onClick = {
-                                if (running) {
+                                if (islandActive) {
                                     scope.launch {
                                         container.settingsRepository.setIslandEnabled(false)
+                                        container.settingsRepository.setTemporarilyHidden(false)
                                     }
-                                    ClipIslandService.stop(context)
+                                    if (!settings.autoCopyScreenshot) {
+                                        ClipIslandService.stop(context)
+                                    }
                                 } else {
                                     if (!permissions.canDrawOverlays) {
                                         Toast.makeText(context, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show()
@@ -370,6 +378,7 @@ private fun HomeTab(
                                     }
                                     scope.launch {
                                         container.settingsRepository.setIslandEnabled(true)
+                                        container.settingsRepository.setTemporarilyHidden(false)
                                         ClipIslandService.start(context)
                                         onRefreshStatus()
                                     }
@@ -379,10 +388,10 @@ private fun HomeTab(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text(if (running) "关闭灵动岛" else "开启灵动岛")
+                            Text(if (islandActive) "关闭灵动岛" else "开启灵动岛")
                         }
 
-                        if (running) {
+                        if (islandActive) {
                             OutlinedButton(
                                 onClick = {
                                     scope.launch {
@@ -392,6 +401,19 @@ private fun HomeTab(
                                 shape = RoundedCornerShape(14.dp)
                             ) {
                                 Text(if (settings.temporarilyHidden) "恢复显示" else "临时隐藏")
+                            }
+                        } else if (backgroundCopyOnly) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        container.settingsRepository.setAutoCopy(false)
+                                    }
+                                    ClipIslandService.stop(context)
+                                    onRefreshStatus()
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("停止后台")
                             }
                         }
                     }
@@ -403,9 +425,17 @@ private fun HomeTab(
             SectionCard(title = "截图与剪贴板") {
                 SwitchRow(
                     title = "自动复制最新截图",
-                    subtitle = "开启服务后覆盖剪贴板，仅复制最新一张。临时隐藏或进入排除应用时暂停，需要完整照片权限。",
+                    subtitle = "隐藏或关闭灵动岛时仍可在后台自动复制最新截图，会覆盖系统剪贴板；进入排除应用时暂停，需要完整照片权限。",
                     checked = settings.autoCopyScreenshot,
-                    onCheckedChange = { scope.launch { container.settingsRepository.setAutoCopy(it) } }
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            container.settingsRepository.setAutoCopy(enabled)
+                            if (enabled && !isServiceRunning) {
+                                runCatching { ClipIslandService.start(context) }
+                            }
+                            onRefreshStatus()
+                        }
+                    }
                 )
                 HorizontalDividerSoft()
                 SwitchRow(
@@ -464,6 +494,15 @@ private fun HomeTab(
                     warning = false,
                     actionLabel = "去设置",
                     onClick = { PermissionHelper.openBatteryOptimizationSettings(context) }
+                )
+                HorizontalDividerSoft()
+                PermissionRow(
+                    title = "允许自启动与后台运行（防杀后台）",
+                    subtitle = "ColorOS / 澎湃 OS 建议开启「允许自启动」「允许完全后台行为」并在多任务页锁定卡片",
+                    granted = false,
+                    warning = false,
+                    actionLabel = "去设置",
+                    onClick = { PermissionHelper.openOemAutoStartSettings(context) }
                 )
                 HorizontalDividerSoft()
                 PermissionRow(

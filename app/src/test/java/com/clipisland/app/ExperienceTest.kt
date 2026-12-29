@@ -1,11 +1,17 @@
 package com.clipisland.app
 
 import com.clipisland.app.data.media.ScreenshotGate
+import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.PanelMode
 import com.clipisland.app.overlay.nextPanelMode
 import com.clipisland.app.overlay.placeExpandedPanelForScreen
 import com.clipisland.app.overlay.placePanel
 import com.clipisland.app.overlay.preferredPanelHeightDp
+import com.clipisland.app.overlay.shouldAutoCopyScreenshot
+import com.clipisland.app.overlay.shouldMonitorExcludedApps
+import com.clipisland.app.overlay.shouldObserveScreenshots
+import com.clipisland.app.overlay.shouldRunService
+import com.clipisland.app.overlay.shouldShowOverlay
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -112,5 +118,48 @@ class ExperienceTest {
         assertEquals(minTop, tightPanel.y)
         assertEquals(expectedRemaining, tightPanel.height)
         assertEquals(highKeyboardTop - minClearancePx, tightPanel.y + tightPanel.height)
+    }
+    @Test fun servicePolicyDecouplesOverlayAndAutoCopy() {
+        val hiddenWithAutoCopy = IslandSettings(
+            islandEnabled = true,
+            temporarilyHidden = true,
+            autoCopyScreenshot = true,
+            excludedPackages = setOf("com.example.bank")
+        )
+        assertTrue(shouldRunService(hiddenWithAutoCopy))
+        assertTrue(shouldShowOverlay(hiddenWithAutoCopy))
+        assertTrue(shouldObserveScreenshots(hiddenWithAutoCopy, hiddenByApp = false))
+        assertTrue(shouldAutoCopyScreenshot(hiddenWithAutoCopy, hiddenByApp = false))
+        assertTrue(shouldMonitorExcludedApps(hiddenWithAutoCopy))
+        assertFalse(shouldObserveScreenshots(hiddenWithAutoCopy, hiddenByApp = true))
+        assertFalse(shouldAutoCopyScreenshot(hiddenWithAutoCopy, hiddenByApp = true))
+
+        val closedWithAutoCopy = IslandSettings(
+            islandEnabled = false,
+            temporarilyHidden = false,
+            autoCopyScreenshot = true
+        )
+        assertTrue(shouldRunService(closedWithAutoCopy))
+        assertFalse(shouldShowOverlay(closedWithAutoCopy))
+        assertTrue(shouldObserveScreenshots(closedWithAutoCopy, hiddenByApp = false))
+        assertTrue(shouldAutoCopyScreenshot(closedWithAutoCopy, hiddenByApp = false))
+
+        val allOff = IslandSettings(
+            islandEnabled = false,
+            autoCopyScreenshot = false
+        )
+        assertFalse(shouldRunService(allOff))
+        assertFalse(shouldShowOverlay(allOff))
+        assertFalse(shouldObserveScreenshots(allOff, hiddenByApp = false))
+        assertFalse(shouldAutoCopyScreenshot(allOff, hiddenByApp = false))
+
+        val islandOnly = IslandSettings(
+            islandEnabled = true,
+            temporarilyHidden = false,
+            autoCopyScreenshot = false
+        )
+        assertTrue(shouldRunService(islandOnly))
+        assertTrue(shouldObserveScreenshots(islandOnly, hiddenByApp = false))
+        assertFalse(shouldAutoCopyScreenshot(islandOnly, hiddenByApp = false))
     }
 }

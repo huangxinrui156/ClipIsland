@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -333,18 +334,23 @@ private fun IslandCollapsedCapsule(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            if (!settings.privatePreview) AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(peekScreenshot.mediaStoreUri)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "新截图",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
-                            )
+                            if (!settings.privatePreview) {
+                                val peekRequest = remember(peekScreenshot.id) {
+                                    ImageRequest.Builder(context)
+                                        .data(peekScreenshot.mediaStoreUri)
+                                        .size(128)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = peekRequest,
+                                    contentDescription = "新截图",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
+                                )
+                            }
                             Text(
                                 text = "新截图 · 轻点查看",
                                 color = Color.White.copy(alpha = 0.94f),
@@ -432,7 +438,13 @@ fun ExpandedIslandPanel(
     var albumImages by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
     var multiSelectMode by remember { mutableStateOf(true) }
     val selection = remember { mutableStateListOf<ImageItem>() }
-    val selectedIds = selection.map { it.id }
+    val selectionIndexMap by remember {
+        derivedStateOf {
+            buildMap(selection.size) {
+                selection.forEachIndexed { idx, img -> put(img.id, idx + 1) }
+            }
+        }
+    }
 
     LaunchedEffect(selectedAlbum?.bucketId) {
         val album = selectedAlbum
@@ -805,16 +817,16 @@ fun ExpandedIslandPanel(
                             ) {
                                 items(displayedImages, key = { it.id }) { item ->
                                     val isFav = item.id in settings.favoriteIds
-                                    val selIndex = selectedIds.indexOf(item.id)
+                                    val selNumber = selectionIndexMap[item.id]
                                     IslandImageTile(
                                         item = item,
                                         isFavorite = isFav,
                                         multiSelectMode = multiSelectMode,
-                                        selectionIndex = if (selIndex >= 0) selIndex + 1 else null,
+                                        selectionIndex = selNumber,
                                         onToggleFavorite = { onToggleFavorite(item.id) },
                                         onTap = {
                                             if (multiSelectMode) {
-                                                if (item.id in selectedIds) {
+                                                if (item.id in selectionIndexMap) {
                                                     selection.removeAll { it.id == item.id }
                                                 } else {
                                                     selection.add(item)
@@ -827,7 +839,7 @@ fun ExpandedIslandPanel(
                                             scope.launch { preloadThumbnail(item) }
                                         },
                                         onStartDrag = {
-                                            val dragList = if (multiSelectMode && item.id in selectedIds && selectedItems.isNotEmpty()) {
+                                            val dragList = if (multiSelectMode && item.id in selectionIndexMap && selectedItems.isNotEmpty()) {
                                                 selectedItems
                                             } else {
                                                 listOf(item)
@@ -857,8 +869,15 @@ fun ExpandedIslandPanel(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         items(selectedItems, key = { it.id }) { image ->
+                            val ctx = LocalContext.current
+                            val stripRequest = remember(image.id) {
+                                ImageRequest.Builder(ctx)
+                                    .data(image.mediaStoreUri)
+                                    .size(128)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = image.mediaStoreUri,
+                                model = stripRequest,
                                 contentDescription = "移除 " + image.displayName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -1076,11 +1095,15 @@ private fun IslandImageTile(
                 onTap()
             }
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
+        val tileRequest = remember(item.id) {
+            ImageRequest.Builder(context)
                 .data(item.mediaStoreUri)
-                .crossfade(true)
-                .build(),
+                .size(256)
+                .crossfade(120)
+                .build()
+        }
+        AsyncImage(
+            model = tileRequest,
             contentDescription = item.displayName,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -1174,11 +1197,15 @@ private fun AlbumCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
+        val coverRequest = remember(album.bucketId, album.coverUri) {
+            ImageRequest.Builder(context)
                 .data(album.coverUri)
-                .crossfade(true)
-                .build(),
+                .size(192)
+                .crossfade(120)
+                .build()
+        }
+        AsyncImage(
+            model = coverRequest,
             contentDescription = album.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
