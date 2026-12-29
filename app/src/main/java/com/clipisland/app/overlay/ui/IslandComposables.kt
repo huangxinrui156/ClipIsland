@@ -17,19 +17,26 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,10 +53,10 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,10 +81,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -109,12 +121,14 @@ fun IslandOverlayRoot(
     peekScreenshot: ImageItem?,
     feedbackBanner: DragFeedbackBanner?,
     hasMediaPermission: Boolean,
+    keyboardVisible: Boolean,
     loadAlbumImages: suspend (Long) -> List<ImageItem>,
     preloadThumbnail: suspend (ImageItem) -> Bitmap?,
     getCachedThumbnail: (Long) -> Bitmap?,
     onExpand: () -> Unit,
     onCollapse: () -> Unit,
     onHideTemporarily: () -> Unit,
+    onCyclePanelMode: () -> Unit,
     onStartDrag: (View, List<ImageItem>, Bitmap?) -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onAddFavorites: (Collection<Long>) -> Unit,
@@ -152,8 +166,7 @@ fun IslandOverlayRoot(
                         } else {
                             onExpand()
                         }
-                    },
-                    onSwipeUp = onHideTemporarily
+                    }
                 )
             }
             IslandMode.EXPANDED -> {
@@ -164,11 +177,13 @@ fun IslandOverlayRoot(
                     screenshotImages = screenshotImages,
                     albums = albums,
                     hasMediaPermission = hasMediaPermission,
+                    keyboardVisible = keyboardVisible,
                     loadAlbumImages = loadAlbumImages,
                     preloadThumbnail = preloadThumbnail,
                     getCachedThumbnail = getCachedThumbnail,
                     onCollapse = onCollapse,
                     onHideTemporarily = onHideTemporarily,
+                    onCyclePanelMode = onCyclePanelMode,
                     onStartDrag = onStartDrag,
                     onToggleFavorite = onToggleFavorite,
                     onAddFavorites = onAddFavorites,
@@ -218,8 +233,7 @@ private fun IslandCollapsedCapsule(
     peekScreenshot: ImageItem?,
     feedbackBanner: DragFeedbackBanner?,
     useSpring: Boolean,
-    onClick: () -> Unit,
-    onSwipeUp: () -> Unit
+    onClick: () -> Unit
 ) {
     val isPeeking = mode == IslandMode.PEEK_NEW_SCREENSHOT && peekScreenshot != null
     val hasBanner = feedbackBanner != null
@@ -262,120 +276,119 @@ private fun IslandCollapsedCapsule(
         )
     )
 
-    // 移除与 clickable 竞争的垂直滑动手势，确保轻点胶囊 100% 立即弹出图片面板
     Box(
-        modifier = Modifier
-            .shadow(
-                elevation = if (isPeeking || hasBanner) 10.dp else 3.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.35f)
-            )
-            .width(width)
-            .height(height)
-            .clip(CircleShape)
-            .background(capsuleBg)
-            .border(BorderStroke(0.6.dp, borderBrush), CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 8.dp),
+        modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        when {
-            hasBanner -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = if (feedbackBanner.isError) {
-                            Icons.Rounded.ContentCopy
-                        } else {
-                            Icons.Rounded.CheckCircle
-                        },
-                        contentDescription = null,
-                        tint = if (feedbackBanner.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = feedbackBanner.text,
-                        color = Color.White,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            isPeeking && peekScreenshot != null -> {
-                val context = LocalContext.current
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+        Box(
+            modifier = Modifier
+                .shadow(
+                    elevation = if (isPeeking || hasBanner) 10.dp else 3.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.35f)
+                )
+                .width(width)
+                .height(height)
+                .clip(CircleShape)
+                .background(capsuleBg)
+                .border(BorderStroke(0.6.dp, borderBrush), CircleShape)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                hasBanner -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(peekScreenshot.mediaStoreUri)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "新截图",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
+                        Icon(
+                            imageVector = if (feedbackBanner.isError) {
+                                Icons.Rounded.ContentCopy
+                            } else {
+                                Icons.Rounded.CheckCircle
+                            },
+                            contentDescription = null,
+                            tint = if (feedbackBanner.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "新截图 · 点开拖放",
-                            color = Color.White.copy(alpha = 0.94f),
+                            text = feedbackBanner.text,
+                            color = Color.White,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF4F8CFF))
-                    )
                 }
-            }
-            else -> {
-                // 极简精致的待机胶囊：图标 + 轻巧字样，不与状态栏图标混淆或抢戏
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = "展开剪贴岛",
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    if (settings.capsuleWidthDp >= 60f) {
-                        Text(
-                            text = "剪贴",
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    } else {
+                isPeeking -> {
+                    val context = LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            if (!settings.privatePreview) AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(peekScreenshot.mediaStoreUri)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "新截图",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
+                            )
+                            Text(
+                                text = "新截图 · 轻点查看",
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(5.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF4F8CFF))
                         )
+                    }
+                }
+                else -> {
+                    // 极简精致的待机胶囊：图标 + 轻巧字样，不与状态栏图标混淆或抢戏
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = "展开剪贴岛",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        if (settings.capsuleWidthDp >= 60f) {
+                            Text(
+                                text = "剪贴",
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF4F8CFF))
+                            )
+                        }
                     }
                 }
             }
@@ -391,11 +404,13 @@ fun ExpandedIslandPanel(
     screenshotImages: List<ImageItem>,
     albums: List<AlbumSummary>,
     hasMediaPermission: Boolean,
+    keyboardVisible: Boolean,
     loadAlbumImages: suspend (Long) -> List<ImageItem>,
     preloadThumbnail: suspend (ImageItem) -> Bitmap?,
     getCachedThumbnail: (Long) -> Bitmap?,
     onCollapse: () -> Unit,
     onHideTemporarily: () -> Unit,
+    onCyclePanelMode: () -> Unit,
     onStartDrag: (View, List<ImageItem>, Bitmap?) -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onAddFavorites: (Collection<Long>) -> Unit,
@@ -408,14 +423,16 @@ fun ExpandedIslandPanel(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
     var activeCategory by remember(settings.defaultCategory) {
         mutableStateOf(settings.defaultCategory)
     }
     var selectedAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
     var albumImages by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
-    var multiSelectMode by remember { mutableStateOf(false) }
-    val selectedIds = remember { mutableStateListOf<Long>() }
+    var multiSelectMode by remember { mutableStateOf(true) }
+    val selection = remember { mutableStateListOf<ImageItem>() }
+    val selectedIds = selection.map { it.id }
 
     LaunchedEffect(selectedAlbum?.bucketId) {
         val album = selectedAlbum
@@ -423,9 +440,9 @@ fun ExpandedIslandPanel(
     }
 
     val surfaceColor = if (isDark) {
-        Color(0xFF111216).copy(alpha = settings.islandAlpha.coerceIn(0.84f, 0.99f))
+        Color(0xFF111216).copy(alpha = settings.islandAlpha.coerceIn(0.96f, 1f))
     } else {
-        Color(0xFFF6F7FB).copy(alpha = settings.islandAlpha.coerceIn(0.86f, 0.99f))
+        Color(0xFFF6F7FB).copy(alpha = settings.islandAlpha.coerceIn(0.98f, 1f))
     }
     val textPrimary = if (isDark) Color(0xFFF5F6F8) else Color(0xFF12141A)
     val textSecondary = if (isDark) Color(0xFF9EA4B0) else Color(0xFF636B7A)
@@ -438,9 +455,6 @@ fun ExpandedIslandPanel(
         }
     )
 
-    val allKnownById = remember(recentImages, albumImages) {
-        (recentImages + albumImages).associateBy { it.id }
-    }
     val favoriteImages = remember(recentImages, settings.favoriteIds) {
         recentImages.filter { it.id in settings.favoriteIds }
     }
@@ -453,11 +467,12 @@ fun ExpandedIslandPanel(
         else -> emptyList()
     }
 
-    val selectedItems = selectedIds.mapNotNull { allKnownById[it] }
+    val selectedItems = selection.toList()
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (keyboardVisible) Modifier.fillMaxHeight() else Modifier)
             .padding(horizontal = 10.dp)
             .shadow(
                 elevation = 24.dp,
@@ -472,15 +487,23 @@ fun ExpandedIslandPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp, bottom = 10.dp, start = 12.dp, end = 12.dp)
+                .padding(
+                    top = if (keyboardVisible) 8.dp else 10.dp,
+                    bottom = if (keyboardVisible) 8.dp else 10.dp,
+                    start = 12.dp,
+                    end = 12.dp
+                )
         ) {
-            // Header: drag/collapse pill + category tabs + quick icons
+            // Header: drag/collapse pill + panel position switch + quick icons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -504,35 +527,72 @@ fun ExpandedIslandPanel(
                             } else {
                                 Icons.Rounded.KeyboardArrowUp
                             },
-                            contentDescription = "收起",
+                            contentDescription = if (selectedAlbum != null) "返回相册" else "收起",
                             tint = textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    if (selectedAlbum != null && activeCategory == ImageCategory.ALBUMS) {
-                        Text(
-                            text = selectedAlbum?.name.orEmpty(),
-                            color = textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
+                    Text(
+                        text = if (selectedAlbum != null && activeCategory == ImageCategory.ALBUMS) {
+                            selectedAlbum?.name.orEmpty()
+                        } else {
+                            "剪贴岛"
+                        },
+                        color = textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(chipContainer)
+                        .border(
+                            width = 0.75.dp,
+                            color = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f),
+                            shape = CircleShape
                         )
-                    } else {
+                        .semantics {
+                            contentDescription = "切换面板位置，当前${settings.panelMode.label}"
+                        }
+                        .clickable(
+                            onClickLabel = "切换面板位置",
+                            role = Role.Button
+                        ) {
+                            onCyclePanelMode()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = Color(0xFF4F8CFF),
+                            modifier = Modifier.size(13.dp)
+                        )
                         Text(
-                            text = "剪贴岛",
+                            text = settings.panelMode.label,
                             color = textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 4.dp)
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
                 Row(
+                    modifier = Modifier.padding(start = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -542,12 +602,12 @@ fun ExpandedIslandPanel(
                             )
                             .clickable {
                                 multiSelectMode = !multiSelectMode
-                                if (!multiSelectMode) selectedIds.clear()
+                                if (!multiSelectMode) selection.clear()
                                 if (settings.enableHaptics) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -556,15 +616,17 @@ fun ExpandedIslandPanel(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SelectAll,
-                                contentDescription = "多选",
+                                contentDescription = null,
                                 tint = if (multiSelectMode) Color.White else textPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (multiSelectMode) "完成" else "多选",
+                                text = if (multiSelectMode) "预览模式" else "多选模式",
                                 color = if (multiSelectMode) Color.White else textPrimary,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -603,7 +665,7 @@ fun ExpandedIslandPanel(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (keyboardVisible) 6.dp else 10.dp))
 
             // Segmented Category Tabs
             Row(
@@ -611,7 +673,7 @@ fun ExpandedIslandPanel(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(chipContainer)
-                    .padding(3.dp),
+                    .padding(if (keyboardVisible) 2.dp else 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 ImageCategory.entries.forEach { category ->
@@ -636,7 +698,7 @@ fun ExpandedIslandPanel(
                                     selectedAlbum = null
                                 }
                             }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = if (keyboardVisible) 4.dp else 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -649,14 +711,34 @@ fun ExpandedIslandPanel(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (keyboardVisible) 6.dp else 10.dp))
 
             // Body Content
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(286.dp)
+                    .weight(1f)
             ) {
+                val imageGridSpacing = 6.dp
+                val albumGridSpacing = if (keyboardVisible) 6.dp else 8.dp
+                val twoRowImageHeight = if (keyboardVisible && constraints.hasBoundedHeight) {
+                    with(density) {
+                        val availablePx = (constraints.maxHeight - imageGridSpacing.roundToPx()).coerceAtLeast(0)
+                        (availablePx / 2).coerceAtLeast(44.dp.roundToPx()).toDp()
+                    }
+                } else {
+                    null
+                }
+                val twoRowAlbumHeight = if (keyboardVisible && constraints.hasBoundedHeight) {
+                    with(density) {
+                        val availablePx = (constraints.maxHeight - albumGridSpacing.roundToPx()).coerceAtLeast(0)
+                        (availablePx / 2).coerceAtLeast(44.dp.roundToPx()).toDp()
+                    }
+                } else {
+                    null
+                }
+                val gridContentPadding = if (keyboardVisible) PaddingValues(0.dp) else PaddingValues(bottom = 4.dp)
+
                 if (!hasMediaPermission) {
                     EmptyPanelState(
                         title = "需要相册权限",
@@ -670,6 +752,7 @@ fun ExpandedIslandPanel(
                     AnimatedContent(
                         targetState = Pair(activeCategory, selectedAlbum?.bucketId),
                         transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                        modifier = Modifier.fillMaxSize(),
                         label = "category_content"
                     ) { (category, albumId) ->
                         if (category == ImageCategory.ALBUMS && albumId == null) {
@@ -684,8 +767,8 @@ fun ExpandedIslandPanel(
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(2),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(bottom = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(albumGridSpacing),
+                                    contentPadding = gridContentPadding,
                                     modifier = Modifier.fillMaxSize()
                                 ) {
                                     items(albums, key = { it.bucketId }) { album ->
@@ -694,7 +777,8 @@ fun ExpandedIslandPanel(
                                             isDark = isDark,
                                             textPrimary = textPrimary,
                                             textSecondary = textSecondary,
-                                            onClick = { selectedAlbum = album }
+                                            onClick = { selectedAlbum = album },
+                                            cardHeight = twoRowAlbumHeight
                                         )
                                     }
                                 }
@@ -702,7 +786,7 @@ fun ExpandedIslandPanel(
                         } else if (displayedImages.isEmpty()) {
                             val hint = when (category) {
                                 ImageCategory.SCREENSHOTS -> "暂无截图，截一张屏试试看"
-                                ImageCategory.FAVORITES -> "点击图片右上角星标即可固定到收藏"
+                                ImageCategory.FAVORITES -> "选择图片后点爱心，临时收藏最近 300 张内的图片"
                                 else -> "暂无可显示的图片"
                             }
                             EmptyPanelState(
@@ -713,10 +797,10 @@ fun ExpandedIslandPanel(
                             )
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(4),
+                                columns = GridCells.Fixed(settings.columns),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                contentPadding = PaddingValues(bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(imageGridSpacing),
+                                contentPadding = gridContentPadding,
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 items(displayedImages, key = { it.id }) { item ->
@@ -731,9 +815,9 @@ fun ExpandedIslandPanel(
                                         onTap = {
                                             if (multiSelectMode) {
                                                 if (item.id in selectedIds) {
-                                                    selectedIds.remove(item.id)
+                                                    selection.removeAll { it.id == item.id }
                                                 } else {
-                                                    selectedIds.add(item.id)
+                                                    selection.add(item)
                                                 }
                                             } else {
                                                 onOpenPreview(item)
@@ -750,7 +834,8 @@ fun ExpandedIslandPanel(
                                             }
                                             // 同步发起 startDragAndDrop，避免协程延迟错过系统触控窗口
                                             onStartDrag(view, dragList, getCachedThumbnail(dragList.first().id))
-                                        }
+                                        },
+                                        tileHeight = twoRowImageHeight
                                     )
                                 }
                             }
@@ -759,16 +844,52 @@ fun ExpandedIslandPanel(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(if (keyboardVisible) 4.dp else 6.dp))
 
-            // Footer: subtle hint OR multi-select drag action bar
+            // 选中图片按发送顺序展示，跨相册也可逐一移除。
             if (multiSelectMode && selectedItems.isNotEmpty()) {
+                val selectedThumbSize = if (keyboardVisible) 24.dp else 34.dp
+                val selectedThumbCorner = if (keyboardVisible) 6.dp else 8.dp
+                val actionIconSize = if (keyboardVisible) 34.dp else 40.dp
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(selectedItems, key = { it.id }) { image ->
+                            AsyncImage(
+                                model = image.mediaStoreUri,
+                                contentDescription = "移除 " + image.displayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(selectedThumbSize)
+                                    .clip(RoundedCornerShape(selectedThumbCorner))
+                                    .clickable { selection.remove(image) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "清空",
+                        fontSize = if (keyboardVisible) 11.5.sp else 12.sp,
+                        color = textSecondary,
+                        modifier = Modifier
+                            .clickable { selection.clear() }
+                            .padding(
+                                horizontal = if (keyboardVisible) 6.dp else 8.dp,
+                                vertical = if (keyboardVisible) 2.dp else 8.dp
+                            )
+                    )
+                }
+                Spacer(Modifier.height(if (keyboardVisible) 3.dp else 5.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(if (keyboardVisible) 14.dp else 16.dp))
                         .background(if (isDark) Color(0xFF1D2230) else Color(0xFFE9EFFA))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(
+                            horizontal = if (keyboardVisible) 6.dp else 8.dp,
+                            vertical = if (keyboardVisible) 4.dp else 6.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -789,22 +910,25 @@ fun ExpandedIslandPanel(
                                 )
                             }
                             .clickable {
-                                // Single tap gives quick copy fallback if user doesn't drag
+                                // 轻点复制，长按继续支持跨应用拖放
                                 onCopyImages(selectedItems)
                             }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(
+                                horizontal = 10.dp,
+                                vertical = if (keyboardVisible) 8.dp else 11.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenWith,
+                            imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "按住拖放 ${selectedItems.size} 张",
+                            text = "复制 ${selectedItems.size} 张",
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -813,26 +937,24 @@ fun ExpandedIslandPanel(
                     }
 
                     SmallActionIcon(
-                        icon = Icons.Rounded.ContentCopy,
-                        tint = textPrimary,
-                        bg = chipContainer,
-                        onClick = { onCopyImages(selectedItems) }
-                    )
-                    SmallActionIcon(
                         icon = Icons.Rounded.Share,
+                        label = "分享已选图片",
                         tint = textPrimary,
                         bg = chipContainer,
-                        onClick = { onShareImages(selectedItems) }
+                        onClick = { onShareImages(selectedItems) },
+                        buttonSize = actionIconSize
                     )
                     SmallActionIcon(
                         icon = Icons.Rounded.FavoriteBorder,
+                        label = "收藏已选图片",
                         tint = Color(0xFFF59E0B),
                         bg = chipContainer,
                         onClick = {
                             onAddFavorites(selectedItems.map { it.id })
-                            selectedIds.clear()
-                            multiSelectMode = false
-                        }
+                            selection.clear()
+                            multiSelectMode = true
+                        },
+                        buttonSize = actionIconSize
                     )
                 }
             } else {
@@ -844,7 +966,7 @@ fun ExpandedIslandPanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (multiSelectMode) "点击选择多张，再按住底部拖出" else "按住图片拖入目标输入框 · 轻点预览",
+                        text = if (multiSelectMode) "轻点多选 · 长按拖放" else "按住图片拖入目标输入框 · 轻点预览",
                         color = textSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -868,14 +990,16 @@ fun ExpandedIslandPanel(
 
 @Composable
 private fun SmallActionIcon(
+    label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
     bg: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    buttonSize: Dp = 40.dp
 ) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(buttonSize)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .clickable(onClick = onClick),
@@ -883,7 +1007,7 @@ private fun SmallActionIcon(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = label,
             tint = tint,
             modifier = Modifier.size(16.dp)
         )
@@ -899,12 +1023,11 @@ private fun IslandImageTile(
     onToggleFavorite: () -> Unit,
     onTap: () -> Unit,
     onPreload: () -> Unit,
-    onStartDrag: () -> Unit
+    onStartDrag: () -> Unit,
+    tileHeight: Dp? = null
 ) {
     val context = LocalContext.current
-    LaunchedEffect(item.id) {
-        onPreload()
-    }
+    val startDrag by rememberUpdatedState(onStartDrag)
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
@@ -915,7 +1038,13 @@ private fun IslandImageTile(
 
     Box(
         modifier = Modifier
-            .aspectRatio(1f)
+            .then(
+                if (tileHeight != null) {
+                    Modifier.fillMaxWidth().height(tileHeight)
+                } else {
+                    Modifier.aspectRatio(1f)
+                }
+            )
             .scale(scale)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF1E2028))
@@ -926,12 +1055,17 @@ private fun IslandImageTile(
                     Modifier
                 }
             )
+            .pointerInput(item.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    onPreload()
+                }
+            }
             .pointerInput(item.id, multiSelectMode, selectionIndex) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
                         pressed = true
-                        onPreload()
-                        onStartDrag()
+                        startDrag()
                     },
                     onDragCancel = { pressed = false },
                     onDragEnd = { pressed = false },
@@ -939,7 +1073,6 @@ private fun IslandImageTile(
                 )
             }
             .clickable {
-                onPreload()
                 onTap()
             }
     ) {
@@ -1020,13 +1153,20 @@ private fun AlbumCard(
     isDark: Boolean,
     textPrimary: Color,
     textSecondary: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    cardHeight: Dp? = null
 ) {
     val context = LocalContext.current
     val bg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
+    val coverSize = if (cardHeight != null) {
+        (cardHeight - 12.dp).coerceIn(32.dp, 64.dp)
+    } else {
+        48.dp
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (cardHeight != null) Modifier.height(cardHeight) else Modifier)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(onClick = onClick)
@@ -1042,7 +1182,7 @@ private fun AlbumCard(
             contentDescription = album.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(48.dp)
+                .size(coverSize)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF1F2330))
         )

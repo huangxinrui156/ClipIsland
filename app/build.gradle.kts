@@ -11,23 +11,24 @@ android {
         applicationId = "com.clipisland.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 6
+        versionName = "0.1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 仅为已有安装的签名兼容显式启用，避免误用其他机器的调试证书。
+            if (providers.gradleProperty("clipIslandLegacySigning").orNull == "true") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-        }
-        debug {
-            applicationIdSuffix = ""
-            versionNameSuffix = ""
         }
     }
 

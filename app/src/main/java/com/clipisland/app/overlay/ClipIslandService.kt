@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import com.clipisland.app.ClipIslandApp
 import com.clipisland.app.R
 import com.clipisland.app.core.CrashGuard
+import com.clipisland.app.core.DragHelper
 import com.clipisland.app.core.ForegroundAppMonitor
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.data.model.IslandSettings
@@ -33,7 +34,7 @@ class ClipIslandService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
+        running.value = true
         createNotificationChannel()
         val fgsStarted = runCatching {
             startAsForeground(temporarilyHidden = false)
@@ -61,10 +62,14 @@ class ClipIslandService : LifecycleService() {
         overlayController = controller
         foregroundAppMonitor = monitor
 
+        container.mediaRepository.canObserveScreenshot = {
+            latestSettings.islandEnabled && !latestSettings.temporarilyHidden && !monitor.shouldHide.value
+        }
         container.mediaRepository.startObserving()
 
         lifecycleScope.launch {
             container.settingsRepository.settingsFlow.collect { settings ->
+                val old = latestSettings
                 latestSettings = settings
                 if (!settings.islandEnabled) {
                     controller.detach()
@@ -77,17 +82,30 @@ class ClipIslandService : LifecycleService() {
                     container.overlayStatusMessage.value = "缺少悬浮窗权限，请先在首页授权"
                 }
                 controller.updateSettings(settings)
-                monitor.updateExcludedPackages(settings.excludedPackages)
+                monitor.updateExcludedPackages(if (settings.temporarilyHidden) emptySet() else settings.excludedPackages)
                 controller.setHiddenByLandscape(
                     settings.autoHideInLandscape &&
                         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                 )
-                runCatching { updateNotification(settings.temporarilyHidden) }
+                if (old.temporarilyHidden != settings.temporarilyHidden) runCatching { updateNotification(settings.temporarilyHidden) }
             }
         }
 
         lifecycleScope.launch {
             container.mediaRepository.newScreenshots.collect { screenshot ->
+                val initial = latestSettings
+                if (!initial.islandEnabled || initial.temporarilyHidden ||
+                    !monitor.permitsCopy(initial.excludedPackages)) return@collect
+                val s = latestSettings
+                if (s.excludedPackages != initial.excludedPackages || !s.islandEnabled ||
+                    s.temporarilyHidden || monitor.shouldHide.value) return@collect
+                if (s.autoCopyScreenshot && initial.autoCopyScreenshot &&
+                    PermissionHelper.getMediaAccessLevel(this@ClipIslandService) ==
+                        com.clipisland.app.core.MediaAccessLevel.FULL
+                ) {
+                    DragHelper.copyImagesToClipboard(this@ClipIslandService, listOf(screenshot),
+                        s.dragUriMode, automatic = true)
+                }
                 controller.onNewScreenshot(screenshot)
             }
         }
@@ -140,13 +158,16 @@ class ClipIslandService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        isRunning = false
+        running.value = false
         foregroundAppMonitor?.stop()
         overlayController?.detach()
         overlayController = null
         foregroundAppMonitor = null
         if (!blockedByCrash) {
-            (application as ClipIslandApp).container.mediaRepository.stopObserving()
+            (application as ClipIslandApp).container.mediaRepository.apply {
+                stopObserving()
+                canObserveScreenshot = { false }
+            }
             (application as ClipIslandApp).container.dragThumbnailCache.clear()
         }
         super.onDestroy()
@@ -210,7 +231,7 @@ class ClipIslandService : LifecycleService() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_island_tile)
-            .setContentTitle("ClipIsland 剪贴岛")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(statusText)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
@@ -233,9 +254,9 @@ class ClipIslandService : LifecycleService() {
         const val ACTION_STOP = "com.clipisland.app.action.STOP"
         const val ACTION_REFRESH = "com.clipisland.app.action.REFRESH"
 
-        @Volatile
-        var isRunning: Boolean = false
-            private set
+        private val running = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val runningState: kotlinx.coroutines.flow.StateFlow<Boolean> = running
+        val isRunning: Boolean get() = running.value
 
         fun start(context: Context, action: String? = null) {
             val intent = Intent(context, ClipIslandService::class.java).apply {

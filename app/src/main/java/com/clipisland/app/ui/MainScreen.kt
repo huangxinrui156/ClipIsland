@@ -1,6 +1,7 @@
 package com.clipisland.app.ui
 
 import android.app.Activity
+import com.clipisland.app.R
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -98,6 +99,7 @@ import com.clipisland.app.data.model.IslandAnchorMode
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.LaunchableAppInfo
 import com.clipisland.app.data.model.OverlayDragMode
+import com.clipisland.app.data.model.PanelMode
 import com.clipisland.app.overlay.ClipIslandService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -194,12 +196,17 @@ private fun HomeTab(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "ClipIsland 剪贴岛",
+                    text = context.getString(R.string.app_name),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
+                val panelModeSummary = when (settings.panelMode) {
+                    PanelMode.BOTTOM -> "面板靠下展开"
+                    PanelMode.FOLLOW -> "面板跟随胶囊展开"
+                    PanelMode.TOP -> "面板靠上展开"
+                }
                 Text(
-                    text = "纯本地、零拷贝、不换输入法的灵动岛图片拖放工具",
+                    text = "当前：${settings.panelMode.label}模式（$panelModeSummary） · v0.1.4",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -321,9 +328,9 @@ private fun HomeTab(
                                 )
                                 Text(
                                     text = if (running) {
-                                        "点击屏幕顶部胶囊展开，长按图片拖入 ChatGPT"
+                                        "拖动胶囊换位置 · 轻点选图 · 长按拖放"
                                     } else {
-                                        "先完成下方必要权限授权，再点击开关启动"
+                                        "先完成下方必要权限授权，再点击下方按钮"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -392,12 +399,30 @@ private fun HomeTab(
             }
         }
 
+        item {
+            SectionCard(title = "截图与剪贴板") {
+                SwitchRow(
+                    title = "自动复制最新截图",
+                    subtitle = "开启服务后覆盖剪贴板，仅复制最新一张。临时隐藏或进入排除应用时暂停，需要完整照片权限。",
+                    checked = settings.autoCopyScreenshot,
+                    onCheckedChange = { scope.launch { container.settingsRepository.setAutoCopy(it) } }
+                )
+                HorizontalDividerSoft()
+                SwitchRow(
+                    title = "隐藏截图缩略图",
+                    subtitle = "胶囊只显示文字提示，不影响自动复制",
+                    checked = settings.privatePreview,
+                    onCheckedChange = { scope.launch { container.settingsRepository.setPrivatePreview(it) } }
+                )
+            }
+        }
+
         // Permission Readiness Checklist
         item {
-            SectionCard(title = "权限与 OPPO Find X9 Pro / ColorOS 17 就绪清单") {
+            SectionCard(title = "权限与后台运行") {
                 PermissionRow(
                     title = "显示在其他应用上层（悬浮窗）",
-                    subtitle = "必需：用于渲染屏幕顶部灵动岛胶囊",
+                    subtitle = "必需：用于渲染灵动岛悬浮胶囊",
                     granted = permissions.canDrawOverlays,
                     warning = false,
                     actionLabel = "去开启",
@@ -405,22 +430,16 @@ private fun HomeTab(
                 )
                 HorizontalDividerSoft()
                 PermissionRow(
-                    title = "照片和视频访问权限",
+                    title = "照片访问权限",
                     subtitle = when (permissions.mediaAccess) {
                         MediaAccessLevel.FULL -> "已授予完整权限，可自动捕获新截图"
-                        MediaAccessLevel.PARTIAL_ONLY -> "仅授予部分照片权限：新截图将无法自动出现，请改为“始终全部允许”"
+                        MediaAccessLevel.PARTIAL_ONLY -> "可重新选择照片。自动复制新截图需允许访问全部照片。"
                         MediaAccessLevel.DENIED -> "必需：用于读取最近图片、截图与相册分类"
                     },
                     granted = permissions.mediaAccess == MediaAccessLevel.FULL,
                     warning = permissions.mediaAccess == MediaAccessLevel.PARTIAL_ONLY,
-                    actionLabel = if (permissions.mediaAccess == MediaAccessLevel.PARTIAL_ONLY) "去更改" else "授权",
-                    onClick = {
-                        if (permissions.mediaAccess == MediaAccessLevel.PARTIAL_ONLY) {
-                            PermissionHelper.openAppDetailsSettings(context)
-                        } else {
-                            onRequestMediaPermission()
-                        }
-                    }
+                    actionLabel = if (permissions.mediaAccess == MediaAccessLevel.PARTIAL_ONLY) "重新选择" else "授权",
+                    onClick = onRequestMediaPermission
                 )
                 HorizontalDividerSoft()
                 PermissionRow(
@@ -458,19 +477,13 @@ private fun HomeTab(
             }
         }
 
-        // In-App Drop Verification Pad
-        item {
-            DropTestPadCard()
-        }
-
         // Quick workflow guide
         item {
             SectionCard(title = "标准使用流程") {
                 Text(
-                    text = "1. 在任意界面截图，剪贴岛顶部胶囊会轻巧弹出新截图缩略图。\n" +
-                        "2. 切回 ChatGPT，点击顶部胶囊展开面板（默认停留在「截图」）。\n" +
-                        "3. 按住图片拖向输入框，面板会自动收起并穿透触摸；松手完成插入。\n" +
-                        "4. 若个别版本 ColorOS 拦截悬浮窗拖放，可切到「兼容与诊断」启用透明 Activity 桥接模式。",
+                    text = "轻点胶囊展开，直接拖动胶囊可换位置。\n" +
+                        "按顺序选图，点蓝色按钮复制，长按可拖放。点下方缩略图可移除已选图片。\n" +
+                        "自动复制只写入系统剪贴板，发送需在输入法中确认。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 20.sp
@@ -483,7 +496,8 @@ private fun HomeTab(
 @Composable
 private fun DropTestPadCard() {
     val context = LocalContext.current
-    var droppedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    var droppedUris by remember { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
     var dropStatus by remember { mutableStateOf("开启灵动岛后，展开并按住任意图片拖到此虚线框内，验证 URI 零拷贝读取是否正常。") }
     var isHovering by remember { mutableStateOf(false) }
 
@@ -542,19 +556,39 @@ private fun DropTestPadCard() {
                                             clip.getItemAt(i).uri?.let { uris.add(it) }
                                         }
                                     }
-                                    val readableCount = uris.count { uri ->
-                                        runCatching {
-                                            ctx.contentResolver.openInputStream(uri)?.use { it.read() }
-                                        }.isSuccess
+                                    val images = uris.filter { it.scheme == "content" }
+                                    droppedUris = emptyList()
+                                    dropStatus = if (images.isEmpty()) "未收到有效图片" else "正在检查读取权限…"
+                                    scope.launch {
+                                        try {
+                                            val previews = mutableListOf<android.graphics.Bitmap>()
+                                            val count = withContext(Dispatchers.IO) {
+                                                images.count { uri ->
+                                                    runCatching {
+                                                        val resolver = ctx.contentResolver
+                                                        val ok = resolver.getType(uri)?.startsWith("image/") == true &&
+                                                            (resolver.openInputStream(uri)?.use { it.read() } ?: -1) >= 0
+                                                        if (ok && previews.size < 4) {
+                                                            runCatching {
+                                                                previews.add(resolver.loadThumbnail(uri, android.util.Size(180, 180), null))
+                                                            }
+                                                        }
+                                                        ok
+                                                    }.getOrDefault(false)
+                                                }
+                                            }
+                                            droppedUris = previews
+                                            dropStatus = when {
+                                                images.isEmpty() -> "未收到有效图片"
+                                                count == 0 -> "读取失败，共 " + uris.size + " 项"
+                                                count < uris.size -> "部分可读，成功 " + count + " / " + uris.size
+                                                else -> "全部可读，共 " + count + " 张"
+                                            }
+                                        } finally {
+                                            perm?.release()
+                                        }
                                     }
-                                    perm?.release()
-                                    droppedUris = uris
-                                    dropStatus = if (uris.isEmpty()) {
-                                        "收到拖放事件，但未包含图片 URI"
-                                    } else {
-                                        "验证成功：接收 ${uris.size} 张，成功读取 $readableCount 张 (${uris.first().authority})"
-                                    }
-                                    uris.isNotEmpty()
+                                    images.isNotEmpty()
                                 }
                                 DragEvent.ACTION_DRAG_ENDED -> {
                                     isHovering = false
@@ -639,7 +673,7 @@ private fun SettingsTab(
         }
 
         item {
-            SectionCard(title = "灵动岛位置与尺寸（实时预览）") {
+            SectionCard(title = "灵动岛位置与尺寸（松手保存）") {
                 Text(
                     text = "停靠位置",
                     style = MaterialTheme.typography.bodyMedium,
@@ -658,14 +692,14 @@ private fun SettingsTab(
                     label = "水平偏移",
                     valueText = "${settings.offsetXdp.toInt()} dp",
                     value = settings.offsetXdp,
-                    valueRange = -100f..100f,
+                    valueRange = -220f..220f,
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(offsetXdp = it) } }
                 )
                 LabeledSlider(
                     label = "垂直偏移",
                     valueText = "${settings.offsetYdp.toInt()} dp",
                     value = settings.offsetYdp,
-                    valueRange = -40f..60f,
+                    valueRange = -40f..1000f,
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(offsetYdp = it) } }
                 )
                 LabeledSlider(
@@ -696,8 +730,8 @@ private fun SettingsTab(
                             container.settingsRepository.updateGeometry(
                                 offsetXdp = 0f,
                                 offsetYdp = 0f,
-                                widthDp = 68f,
-                                heightDp = 24f,
+                                widthDp = 86f,
+                                heightDp = 36f,
                                 alpha = 0.92f
                             )
                         }
@@ -743,6 +777,33 @@ private fun SettingsTab(
         }
 
         item {
+            SectionCard(title = "面板与截图提示") {
+                val panelModes = listOf(PanelMode.BOTTOM, PanelMode.FOLLOW, PanelMode.TOP)
+                OptionRow(
+                    title = "面板位置",
+                    current = settings.panelMode,
+                    options = panelModes,
+                    labels = panelModes.map { it.label }
+                ) {
+                    scope.launch { container.settingsRepository.setPanelMode(it) }
+                }
+                Text(
+                    text = "键盘弹出时仅显示两行，预留输入框位置",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OptionRow("每行图片", settings.columns, listOf(3, 4, 5), listOf("3 张", "4 张", "5 张")) {
+                    scope.launch { container.settingsRepository.setPanelOptions(columns = it) }
+                }
+                OptionRow("展开高度", settings.heightAdjustment, listOf(-48, 0, 48), listOf("紧凑", "标准", "加高")) {
+                    scope.launch { container.settingsRepository.setPanelOptions(height = it) }
+                }
+                OptionRow("提示时长", settings.peekDurationMs, listOf(1500, 2800, 5000), listOf("1.5 秒", "2.8 秒", "5 秒")) {
+                    scope.launch { container.settingsRepository.setPanelOptions(peekMs = it) }
+                }
+            }
+        }
+        item {
             SectionCard(title = "动画、触觉与行为") {
                 SwitchRow(
                     title = "弹性展开与收起动画",
@@ -760,14 +821,14 @@ private fun SettingsTab(
                 HorizontalDividerSoft()
                 SwitchRow(
                     title = "新截图动态提示",
-                    subtitle = "截图后顶部胶囊展开 2.8 秒显示微缩图",
+                    subtitle = "轻点提示直达截图分类，不改变默认分类",
                     checked = settings.enableScreenshotPeek,
                     onCheckedChange = { scope.launch { container.settingsRepository.setEnableScreenshotPeek(it) } }
                 )
                 HorizontalDividerSoft()
                 SwitchRow(
-                    title = "横屏与全屏视频时自动隐藏",
-                    subtitle = "横屏游戏或观看视频时不遮挡画面",
+                    title = "横屏时自动隐藏",
+                    subtitle = "竖屏全屏应用可通过下方指定应用列表单独隐藏",
                     checked = settings.autoHideInLandscape,
                     onCheckedChange = { scope.launch { container.settingsRepository.setAutoHideInLandscape(it) } }
                 )
@@ -815,7 +876,9 @@ private fun SettingsTab(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "已选择 ${settings.excludedPackages.size} 个应用",
+                                text = if (settings.excludedPackages.isNotEmpty() && !permissions.usageStatsGranted)
+                                    "缺少使用情况权限，自动复制已暂停"
+                                else "已选择 " + settings.excludedPackages.size + " 个应用",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -875,6 +938,7 @@ private fun DiagnosticsTab(
             }
         }
 
+        item { DropTestPadCard() }
         item {
             SectionCard(title = "1. 图片 URI 传递模式") {
                 DragUriMode.entries.forEach { mode ->
@@ -1200,6 +1264,16 @@ private fun PermissionRow(
 }
 
 @Composable
+private fun <T> OptionRow(title: String, current: T, options: List<T>, labels: List<String>, onChange: (T) -> Unit) {
+    Text(title, style = MaterialTheme.typography.bodyMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEachIndexed { index, option ->
+            FilterChip(selected = current == option, onClick = { onChange(option) }, label = { Text(labels[index]) })
+        }
+    }
+}
+
+@Composable
 private fun LabeledSlider(
     label: String,
     valueText: String,
@@ -1207,6 +1281,7 @@ private fun LabeledSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit
 ) {
+    var draft by remember(value) { mutableStateOf(value) }
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1214,15 +1289,16 @@ private fun LabeledSlider(
         ) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(
-                valueText,
+                if (draft == value) valueText else if (valueText.endsWith("%")) (draft * 100).toInt().toString() + "%" else draft.toInt().toString() + " dp",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium
             )
         }
         Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
+            value = draft.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = { draft = it },
+            onValueChangeFinished = { onValueChange(draft) },
             valueRange = valueRange
         )
     }

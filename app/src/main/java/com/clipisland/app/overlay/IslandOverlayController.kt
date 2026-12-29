@@ -13,6 +13,10 @@ import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.clipisland.app.data.model.ImageCategory
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -82,6 +86,9 @@ class IslandOverlayController(
     private var dragWatchdogJob: Job? = null
     private var baseCutoutYpx: Int = 0
 
+    private val openScreenshots = MutableStateFlow(false)
+    private val keyboardVisibleFlow = MutableStateFlow(false)
+    private var bottomInset = 0
     private var hiddenByApp = false
     private var hiddenByLandscape = false
 
@@ -121,11 +128,14 @@ class IslandOverlayController(
                 val albums by container.mediaRepository.albums.collectAsState()
                 val peek by peekScreenshotFlow.collectAsState()
                 val banner by bannerFlow.collectAsState()
+                val fromPeek by openScreenshots.collectAsState()
                 val hasMedia by mediaPermissionFlow.collectAsState()
+                val keyboardVisible by keyboardVisibleFlow.collectAsState()
 
                 IslandOverlayRoot(
                     mode = mode,
-                    settings = settings,
+                    settings = if (fromPeek) settings.copy(defaultCategory = ImageCategory.SCREENSHOTS) else settings,
+                    keyboardVisible = keyboardVisible,
                     recentImages = recent,
                     screenshotImages = screenshots,
                     albums = albums,
@@ -137,6 +147,7 @@ class IslandOverlayController(
                     getCachedThumbnail = { id -> container.dragThumbnailCache.getCached(id) },
                     onExpand = ::handleCapsuleTap,
                     onCollapse = ::collapse,
+                    onCyclePanelMode = ::cyclePanelMode,
                     onHideTemporarily = {
                         scope.launch { container.settingsRepository.setTemporarilyHidden(true) }
                     },
@@ -181,8 +192,8 @@ class IslandOverlayController(
         containerView.addView(
             compose,
             FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
 
@@ -193,14 +204,9 @@ class IslandOverlayController(
             composeView = compose
             layoutParams = params
             isAttached = true
+            ViewCompat.requestApplyInsets(containerView)
             applyEffectiveVisibility()
-            val anchorLabel = if (initialSettings.anchorMode == IslandAnchorMode.BELOW_STATUS_BAR) {
-                "状态栏下方"
-            } else {
-                "挖孔内"
-            }
-            container.overlayStatusMessage.value =
-                "悬浮窗已挂载 ($anchorLabel · y=${params.y}px)"
+            container.overlayStatusMessage.value = null
         }.onFailure { err ->
             val msg = "悬浮窗挂载失败: ${err.javaClass.simpleName}: ${err.message}"
             container.overlayStatusMessage.value = msg
@@ -234,6 +240,8 @@ class IslandOverlayController(
             runCatching { windowManager.removeViewImmediate(view) }
         }
         isAttached = false
+        bottomInset = 0
+        keyboardVisibleFlow.value = false
         rootView = null
         composeView = null
         layoutParams = null
@@ -274,7 +282,8 @@ class IslandOverlayController(
         ) {
             return
         }
-        scope.launch { container.dragThumbnailCache.preload(item.id, item.mediaStoreUri) }
+        bannerDismissJob?.cancel()
+        bannerFlow.value = null
         peekScreenshotFlow.value = item
         modeFlow.value = IslandMode.PEEK_NEW_SCREENSHOT
         refreshWindowLayout(IslandMode.PEEK_NEW_SCREENSHOT)
@@ -282,7 +291,7 @@ class IslandOverlayController(
 
         peekDismissJob?.cancel()
         peekDismissJob = scope.launch {
-            delay(PEEK_DURATION_MS)
+            delay(settings.peekDurationMs.toLong())
             if (modeFlow.value == IslandMode.PEEK_NEW_SCREENSHOT) {
                 peekScreenshotFlow.value = null
                 modeFlow.value = IslandMode.COLLAPSED
@@ -298,18 +307,33 @@ class IslandOverlayController(
         refreshWindowLayout(IslandMode.COLLAPSED)
     }
 
+    private fun cyclePanelMode() {
+        val current = settingsFlow.value
+        val next = nextPanelMode(current.panelMode)
+        HapticHelper.tick(serviceContext, current.enableHaptics)
+        settingsFlow.value = current.copy(panelMode = next)
+        if (isAttached && modeFlow.value != IslandMode.HIDDEN) {
+            refreshWindowLayout(modeFlow.value)
+        }
+        scope.launch { container.settingsRepository.setPanelMode(next) }
+    }
+
     private fun handleCapsuleTap() {
         val settings = settingsFlow.value
         HapticHelper.tick(serviceContext, settings.enableHaptics)
         mediaPermissionFlow.value =
             PermissionHelper.getMediaAccessLevel(serviceContext) != MediaAccessLevel.DENIED
         container.mediaRepository.refresh()
+        openScreenshots.value = modeFlow.value == IslandMode.PEEK_NEW_SCREENSHOT
         peekDismissJob?.cancel()
         peekScreenshotFlow.value = null
 
         if (settings.overlayDragMode == OverlayDragMode.TRANSPARENT_ACTIVITY_BRIDGE) {
             val intent = Intent(serviceContext, DragBridgeActivity::class.java)
+                .putExtra("fromPeek", openScreenshots.value)
+                .putExtra("anchorY", layoutParams?.y ?: 0)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            collapse()
             runCatching { serviceContext.startActivity(intent) }
             return
         }
@@ -346,6 +370,7 @@ class IslandOverlayController(
             HapticHelper.dragStart(serviceContext, settings.enableHaptics)
             enterDraggingPassthrough()
         } else {
+            currentDragItems = emptyList()
             HapticHelper.softError(serviceContext, settings.enableHaptics)
             collapse()
             showBanner(
@@ -439,7 +464,70 @@ class IslandOverlayController(
     @SuppressLint("ClickableViewAccessibility")
     private fun createRootContainer(): FrameLayout {
         return object : FrameLayout(uiContext) {
+            private val slop = ViewConfiguration.get(uiContext).scaledTouchSlop
+            private var downX = 0f
+            private var downY = 0f
+            private var originX = 0
+            private var originY = 0
+            private var moving = false
+            private var tracking = false
+
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                val mode = modeFlow.value
+                val params = this@IslandOverlayController.layoutParams
+                if (params != null && (mode == IslandMode.COLLAPSED || mode == IslandMode.PEEK_NEW_SCREENSHOT)) {
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = ev.rawX
+                            downY = ev.rawY
+                            originX = params.x
+                            originY = params.y
+                            tracking = true
+                            moving = false
+                        }
+                        MotionEvent.ACTION_MOVE -> if (tracking) {
+                            val dx = ev.rawX - downX
+                            val dy = ev.rawY - downY
+                            if (!moving && dx * dx + dy * dy > slop * slop) {
+                                moving = true
+                                val cancel = MotionEvent.obtain(ev)
+                                cancel.action = MotionEvent.ACTION_CANCEL
+                                super.dispatchTouchEvent(cancel)
+                                cancel.recycle()
+                                peekDismissJob?.cancel()
+                                bannerDismissJob?.cancel()
+                            }
+                            if (moving) {
+                                val area = screenBounds()
+                                val edge = ((area.width() - width) / 2).coerceAtLeast(0)
+                                val top = minOf(computeStatusBarHeightPx(), originY)
+                                params.x = (originX + dx.roundToInt()).coerceIn(-edge, edge)
+                                params.y = (originY + dy.roundToInt())
+                                    .coerceIn(top, maxOf(top, area.height() - height - bottomInset))
+                                windowManager.updateViewLayout(this, params)
+                                return true
+                            }
+                        }
+                        MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+                            tracking = false
+                            if (moving) {
+                                moving = false
+                                val density = resources.displayMetrics.density
+                                val x = params.x / density
+                                val y = (params.y - anchorBase(settingsFlow.value, density)) / density
+                                if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                                    settingsFlow.value = settingsFlow.value.copy(offsetXdp = x, offsetYdp = y)
+                                    scope.launch { container.settingsRepository.updateGeometry(x, y) }
+                                }
+                                modeFlow.value = IslandMode.COLLAPSED
+                                peekScreenshotFlow.value = null
+                                bannerFlow.value = null
+                                refreshWindowLayout(IslandMode.COLLAPSED)
+                                return true
+                            }
+                        }
+                    }
+                }
                 if (ev.action == MotionEvent.ACTION_OUTSIDE && modeFlow.value == IslandMode.EXPANDED) {
                     collapse()
                     return true
@@ -447,10 +535,29 @@ class IslandOverlayController(
                 return super.dispatchTouchEvent(ev)
             }
         }.apply {
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                // 根视图的 IME 边距相对窗口计算，随着窗口移动会发生振荡。
+                val density = uiContext.resources.displayMetrics.density
+                val inset = if (Build.VERSION.SDK_INT >= 30) {
+                    systemBottomInset()
+                } else {
+                    insets.getInsets(WindowInsetsCompat.Type.navigationBars() or
+                        WindowInsetsCompat.Type.ime()).bottom
+                }
+                val keyboard = isKeyboardVisible(density, inset, insets)
+                val changed = bottomInset != inset || keyboardVisibleFlow.value != keyboard
+                bottomInset = inset
+                keyboardVisibleFlow.value = keyboard
+                if (changed) {
+                    view.post { refreshWindowLayout(modeFlow.value) }
+                }
+                insets
+            }
             setOnDragListener { _, event ->
                 when (event.action) {
-                    DragEvent.ACTION_DRAG_STARTED -> true
+                    DragEvent.ACTION_DRAG_STARTED -> modeFlow.value == IslandMode.DRAGGING || currentDragItems.isNotEmpty()
                     DragEvent.ACTION_DRAG_ENDED -> {
+                        if (currentDragItems.isEmpty()) return@setOnDragListener false
                         val accepted = event.result
                         container.diagnosticsStore.updateLatestDropResult(
                             accepted = accepted,
@@ -481,22 +588,46 @@ class IslandOverlayController(
             }
     }
 
+    private fun systemBottomInset(): Int {
+        if (Build.VERSION.SDK_INT < 30) return bottomInset
+        val insets = windowManager.currentWindowMetrics.windowInsets
+        return insets.getInsets(WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()).bottom
+    }
+
+    private fun isKeyboardVisible(
+        density: Float,
+        inset: Int,
+        insets: WindowInsetsCompat? = rootView?.let(ViewCompat::getRootWindowInsets)
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val wmInsets = windowManager.currentWindowMetrics.windowInsets
+            return wmInsets.getInsets(WindowInsets.Type.ime()).bottom > 0 ||
+                inset > (100 * density).roundToInt()
+        }
+        val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        return imeBottom > 0 || inset > (100 * density).roundToInt()
+    }
+
+    private fun screenBounds(): android.graphics.Rect {
+        if (Build.VERSION.SDK_INT >= 30) return windowManager.currentWindowMetrics.bounds
+        val metrics = uiContext.resources.displayMetrics
+        return android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+    }
+
+    private fun anchorBase(s: IslandSettings, density: Float): Int =
+        if (s.anchorMode == IslandAnchorMode.BELOW_STATUS_BAR) {
+            computeStatusBarHeightPx() + (4 * density).roundToInt()
+        } else baseCutoutYpx
+
     private fun buildLayoutParams(mode: IslandMode, settings: IslandSettings): WindowManager.LayoutParams {
         val density = uiContext.resources.displayMetrics.density
-        val fallbackWidth = uiContext.resources.displayMetrics.widthPixels
-        val screenWidth = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                windowManager.currentWindowMetrics.bounds.width()
-            } else {
-                fallbackWidth
-            }
-        }.getOrDefault(fallbackWidth).coerceAtLeast(320)
-
+        val bounds = screenBounds()
+        val screenWidth = bounds.width()
         val widthPx = when (mode) {
             IslandMode.EXPANDED -> (screenWidth - (8f * density).roundToInt()).coerceAtLeast(300)
             else -> WindowManager.LayoutParams.WRAP_CONTENT
         }
-        val heightPx = WindowManager.LayoutParams.WRAP_CONTENT
+
 
         val baseFlags = if (settings.anchorMode == IslandAnchorMode.INSIDE_STATUS_BAR && mode != IslandMode.EXPANDED) {
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -518,7 +649,8 @@ class IslandOverlayController(
                 if (settings.overlayDragMode == OverlayDragMode.FOCUSABLE_ON_EXPAND) {
                     watchOutside
                 } else {
-                    watchOutside or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    watchOutside or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
                 }
             }
             else -> {
@@ -527,19 +659,32 @@ class IslandOverlayController(
         }
 
         val statusBarHeightPx = computeStatusBarHeightPx()
-        val yPx = when {
-            mode == IslandMode.EXPANDED -> {
-                (statusBarHeightPx + (6f * density).roundToInt() +
-                    (settings.offsetYdp * density).roundToInt().coerceAtLeast(0))
-            }
-            settings.anchorMode == IslandAnchorMode.BELOW_STATUS_BAR -> {
-                (statusBarHeightPx + (4f * density).roundToInt() +
-                    (settings.offsetYdp * density).roundToInt()).coerceAtLeast(0)
-            }
-            else -> {
-                (baseCutoutYpx + (settings.offsetYdp * density).roundToInt()).coerceAtLeast(0)
-            }
+        val expanded = mode == IslandMode.EXPANDED
+        bottomInset = systemBottomInset()
+        val keyboard = isKeyboardVisible(density, bottomInset)
+        keyboardVisibleFlow.value = keyboard
+        val hitHeight = (48 * density).roundToInt()
+        val anchorBottom = bounds.height() - bottomInset - (PANEL_BOTTOM_MARGIN_DP * density).roundToInt()
+        val anchor = (anchorBase(settings, density) + (settings.offsetYdp * density).roundToInt())
+            .coerceIn(0, maxOf(0, anchorBottom - hitHeight))
+        val panel = placeExpandedPanelForScreen(
+            screenHeight = bounds.height(),
+            statusBarHeight = statusBarHeightPx,
+            bottomInset = bottomInset,
+            anchorY = anchor,
+            density = density,
+            mode = settings.panelMode,
+            heightAdjustment = settings.heightAdjustment,
+            keyboardVisible = keyboard
+        )
+        val yPx = if (expanded) panel.y else anchor
+        val heightPx = if (expanded) panel.height else WindowManager.LayoutParams.WRAP_CONTENT
+        val contentWidth = when {
+            bannerFlow.value != null -> 212f
+            mode == IslandMode.PEEK_NEW_SCREENSHOT -> 198f
+            else -> settings.capsuleWidthDp
         }
+        val maxShift = ((screenWidth - (contentWidth * density).roundToInt()) / 2).coerceAtLeast(0)
 
         return WindowManager.LayoutParams(
             widthPx,
@@ -548,8 +693,12 @@ class IslandOverlayController(
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
+            if (Build.VERSION.SDK_INT < 30) {
+                @Suppress("DEPRECATION")
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            }
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = (settings.offsetXdp * density).roundToInt()
+            x = if (expanded) 0 else (settings.offsetXdp * density).roundToInt().coerceIn(-maxShift, maxShift)
             y = yPx
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -612,7 +761,6 @@ class IslandOverlayController(
     }
 
     companion object {
-        private const val PEEK_DURATION_MS = 2800L
         private const val BANNER_DURATION_MS = 3800L
         private const val DRAG_WATCHDOG_MS = 18_000L
     }

@@ -55,13 +55,12 @@ class MainActivity : ComponentActivity() {
                                 this@MainActivity,
                                 latestHideFromRecents
                             )
-                            container.mediaRepository.refresh()
                             if (ClipIslandService.isRunning) {
                                 ClipIslandService.start(
                                     this@MainActivity,
                                     ClipIslandService.ACTION_REFRESH
                                 )
-                            }
+                            } else container.mediaRepository.refresh()
                         }
                         Lifecycle.Event.ON_STOP -> {
                             RecentsHelper.applyExcludeFromRecents(
@@ -98,9 +97,7 @@ class MainActivity : ComponentActivity() {
                     container = container,
                     settings = settings,
                     permissions = permissions,
-                    isServiceRunning = remember(resumeTick, settings.islandEnabled) {
-                        ClipIslandService.isRunning
-                    },
+                    isServiceRunning = ClipIslandService.runningState.collectAsState().value,
                     onRequestMediaPermission = {
                         val perms = when {
                             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(

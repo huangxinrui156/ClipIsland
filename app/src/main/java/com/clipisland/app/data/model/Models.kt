@@ -67,7 +67,7 @@ enum class AppThemeMode(val label: String) {
 enum class IslandAnchorMode(val title: String, val subtitle: String) {
     BELOW_STATUS_BAR(
         "状态栏正下方（推荐）",
-        "完全避开时间/VPN/电量图标，点击 100% 灵敏"
+        "完全避开时间/VPN/电量图标，便于点击和移动"
     ),
     INSIDE_STATUS_BAR(
         "挖孔内叠放（实验）",
@@ -75,19 +75,30 @@ enum class IslandAnchorMode(val title: String, val subtitle: String) {
     )
 }
 
+enum class PanelMode(val label: String) {
+    BOTTOM("单手"),
+    FOLLOW("随行"),
+    TOP("顶部")
+}
+
 data class IslandSettings(
     val islandEnabled: Boolean = false,
     val temporarilyHidden: Boolean = false,
     val offsetXdp: Float = 0f,
     val offsetYdp: Float = 0f,
-    val capsuleWidthDp: Float = 68f,
-    val capsuleHeightDp: Float = 24f,
+    val capsuleWidthDp: Float = 86f,
+    val capsuleHeightDp: Float = 36f,
     val islandAlpha: Float = 0.92f,
     val anchorMode: IslandAnchorMode = IslandAnchorMode.BELOW_STATUS_BAR,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val enableAnimations: Boolean = true,
     val enableHaptics: Boolean = true,
+    val autoCopyScreenshot: Boolean = true,
+    val privatePreview: Boolean = false,
     val enableScreenshotPeek: Boolean = true,
+    val columns: Int = 4,
+    val heightAdjustment: Int = 0,
+    val peekDurationMs: Int = 2800,
     val defaultCategory: ImageCategory = ImageCategory.SCREENSHOTS,
     val autoHideInLandscape: Boolean = true,
     val autoStartOnBoot: Boolean = false,
@@ -95,7 +106,8 @@ data class IslandSettings(
     val excludedPackages: Set<String> = emptySet(),
     val favoriteIds: Set<Long> = emptySet(),
     val dragUriMode: DragUriMode = DragUriMode.PROXY_PROVIDER,
-    val overlayDragMode: OverlayDragMode = OverlayDragMode.NON_FOCUSABLE_OVERLAY
+    val overlayDragMode: OverlayDragMode = OverlayDragMode.NON_FOCUSABLE_OVERLAY,
+    val panelMode: PanelMode = PanelMode.BOTTOM
 )
 
 data class DragDiagnosticRecord(

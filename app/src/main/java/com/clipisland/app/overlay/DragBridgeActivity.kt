@@ -13,10 +13,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.*
+import com.clipisland.app.data.model.ImageCategory
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.clipisland.app.ClipIslandApp
@@ -100,10 +100,16 @@ class DragBridgeActivity : ComponentActivity() {
             val albums by container.mediaRepository.albums.collectAsState()
             val hasMedia = PermissionHelper.getMediaAccessLevel(this) != MediaAccessLevel.DENIED
             val isDark = resolveIsDark(settings.themeMode)
+            val density = LocalDensity.current
+            val systemAndImeInsets = WindowInsets.systemBars.union(WindowInsets.ime)
+            val topInsetPx = systemAndImeInsets.getTop(density)
+            val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
+            val topMarginDp = PANEL_TOP_MARGIN_DP.dp
+            val bottomMarginDp = panelBottomMarginDp(keyboardVisible).dp
 
             MaterialTheme {
                 if (!dragging) {
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Transparent)
@@ -112,20 +118,40 @@ class DragBridgeActivity : ComponentActivity() {
                                 indication = null,
                                 onClick = ::finishSilently
                             )
-                            .statusBarsPadding()
-                            .padding(top = 6.dp),
+                            .windowInsetsPadding(systemAndImeInsets)
+                            .padding(top = topMarginDp, bottom = bottomMarginDp),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        Box(
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {}
+                        val position = with(density) {
+                            placePanel(
+                                top = 0,
+                                bottom = maxHeight.roundToPx(),
+                                anchorY = intent.getIntExtra("anchorY", 0) - topInsetPx - topMarginDp.roundToPx(),
+                                anchorHeight = 48.dp.roundToPx(),
+                                preferredHeight = preferredPanelHeightDp(
+                                    mode = settings.panelMode,
+                                    heightAdjustment = settings.heightAdjustment,
+                                    keyboardVisible = keyboardVisible
+                                ).dp.roundToPx(),
+                                gap = PANEL_GAP_DP.dp.roundToPx(),
+                                mode = settings.panelMode
                             )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(0, position.y) }
+                                .height(with(density) { position.height.toDp() })
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
                         ) {
                             ExpandedIslandPanel(
-                                settings = settings,
+                                settings = if (intent.getBooleanExtra("fromPeek", false))
+                                    settings.copy(defaultCategory = ImageCategory.SCREENSHOTS) else settings,
                                 isDark = isDark,
+                                keyboardVisible = keyboardVisible,
                                 recentImages = recent,
                                 screenshotImages = screenshots,
                                 albums = albums,
@@ -136,6 +162,13 @@ class DragBridgeActivity : ComponentActivity() {
                                 },
                                 getCachedThumbnail = { id -> container.dragThumbnailCache.getCached(id) },
                                 onCollapse = ::finishSilently,
+                                onCyclePanelMode = {
+                                    val next = nextPanelMode(settings.panelMode)
+                                    HapticHelper.tick(this@DragBridgeActivity, settings.enableHaptics)
+                                    lifecycleScope.launch {
+                                        container.settingsRepository.setPanelMode(next)
+                                    }
+                                },
                                 onHideTemporarily = {
                                     lifecycleScope.launch {
                                         container.settingsRepository.setTemporarilyHidden(true)
