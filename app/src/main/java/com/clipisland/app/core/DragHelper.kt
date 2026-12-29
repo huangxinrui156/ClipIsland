@@ -15,6 +15,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.PersistableBundle
+import android.os.Build
 import android.view.View
 import android.widget.Toast
 import com.clipisland.app.data.model.DragUriMode
@@ -107,14 +109,26 @@ object DragHelper {
     fun copyImagesToClipboard(
         context: Context,
         items: List<ImageItem>,
-        uriMode: DragUriMode
-    ) {
-        if (items.isEmpty()) return
+        uriMode: DragUriMode,
+        automatic: Boolean = false
+    ): Boolean {
+        if (items.isEmpty()) return false
         val (clipData, _, _) = buildImageClipData(context, items, uriMode)
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(clipData)
-        val msg = if (items.size == 1) "已复制图片到剪贴板" else "已复制 ${items.size} 张图片到剪贴板"
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        // 敏感标志仅隐藏系统预览，保留输入法读取图片 URI 的能力。
+        clipData.description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        return try {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clipData)
+            if (!automatic && Build.VERSION.SDK_INT < 33) {
+                Toast.makeText(context, "已复制 ${items.size} 张图片", Toast.LENGTH_SHORT).show()
+            }
+            true
+        } catch (e: RuntimeException) {
+            android.util.Log.w("ClipIsland", "剪贴板写入失败", e)
+            Toast.makeText(context, "复制失败，请检查照片权限或改用分享", Toast.LENGTH_SHORT).show()
+            false
+        }
     }
 
     fun shareImages(

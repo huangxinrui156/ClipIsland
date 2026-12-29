@@ -17,9 +17,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,7 +51,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -152,8 +156,7 @@ fun IslandOverlayRoot(
                         } else {
                             onExpand()
                         }
-                    },
-                    onSwipeUp = onHideTemporarily
+                    }
                 )
             }
             IslandMode.EXPANDED -> {
@@ -218,8 +221,7 @@ private fun IslandCollapsedCapsule(
     peekScreenshot: ImageItem?,
     feedbackBanner: DragFeedbackBanner?,
     useSpring: Boolean,
-    onClick: () -> Unit,
-    onSwipeUp: () -> Unit
+    onClick: () -> Unit
 ) {
     val isPeeking = mode == IslandMode.PEEK_NEW_SCREENSHOT && peekScreenshot != null
     val hasBanner = feedbackBanner != null
@@ -262,120 +264,119 @@ private fun IslandCollapsedCapsule(
         )
     )
 
-    // 移除与 clickable 竞争的垂直滑动手势，确保轻点胶囊 100% 立即弹出图片面板
     Box(
-        modifier = Modifier
-            .shadow(
-                elevation = if (isPeeking || hasBanner) 10.dp else 3.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.35f)
-            )
-            .width(width)
-            .height(height)
-            .clip(CircleShape)
-            .background(capsuleBg)
-            .border(BorderStroke(0.6.dp, borderBrush), CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 8.dp),
+        modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        when {
-            hasBanner -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = if (feedbackBanner.isError) {
-                            Icons.Rounded.ContentCopy
-                        } else {
-                            Icons.Rounded.CheckCircle
-                        },
-                        contentDescription = null,
-                        tint = if (feedbackBanner.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = feedbackBanner.text,
-                        color = Color.White,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            isPeeking && peekScreenshot != null -> {
-                val context = LocalContext.current
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+        Box(
+            modifier = Modifier
+                .shadow(
+                    elevation = if (isPeeking || hasBanner) 10.dp else 3.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.35f)
+                )
+                .width(width)
+                .height(height)
+                .clip(CircleShape)
+                .background(capsuleBg)
+                .border(BorderStroke(0.6.dp, borderBrush), CircleShape)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                hasBanner -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(peekScreenshot.mediaStoreUri)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "新截图",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
+                        Icon(
+                            imageVector = if (feedbackBanner.isError) {
+                                Icons.Rounded.ContentCopy
+                            } else {
+                                Icons.Rounded.CheckCircle
+                            },
+                            contentDescription = null,
+                            tint = if (feedbackBanner.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "新截图 · 点开拖放",
-                            color = Color.White.copy(alpha = 0.94f),
+                            text = feedbackBanner.text,
+                            color = Color.White,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF4F8CFF))
-                    )
                 }
-            }
-            else -> {
-                // 极简精致的待机胶囊：图标 + 轻巧字样，不与状态栏图标混淆或抢戏
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = "展开剪贴岛",
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    if (settings.capsuleWidthDp >= 60f) {
-                        Text(
-                            text = "剪贴",
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    } else {
+                isPeeking -> {
+                    val context = LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            if (!settings.privatePreview) AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(peekScreenshot.mediaStoreUri)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "新截图",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
+                            )
+                            Text(
+                                text = "新截图 · 轻点查看",
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(5.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF4F8CFF))
                         )
+                    }
+                }
+                else -> {
+                    // 极简精致的待机胶囊：图标 + 轻巧字样，不与状态栏图标混淆或抢戏
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = "展开剪贴岛",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        if (settings.capsuleWidthDp >= 60f) {
+                            Text(
+                                text = "剪贴",
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF4F8CFF))
+                            )
+                        }
                     }
                 }
             }
@@ -414,8 +415,9 @@ fun ExpandedIslandPanel(
     }
     var selectedAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
     var albumImages by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
-    var multiSelectMode by remember { mutableStateOf(false) }
-    val selectedIds = remember { mutableStateListOf<Long>() }
+    var multiSelectMode by remember { mutableStateOf(true) }
+    val selection = remember { mutableStateListOf<ImageItem>() }
+    val selectedIds = selection.map { it.id }
 
     LaunchedEffect(selectedAlbum?.bucketId) {
         val album = selectedAlbum
@@ -423,9 +425,9 @@ fun ExpandedIslandPanel(
     }
 
     val surfaceColor = if (isDark) {
-        Color(0xFF111216).copy(alpha = settings.islandAlpha.coerceIn(0.84f, 0.99f))
+        Color(0xFF111216).copy(alpha = settings.islandAlpha.coerceIn(0.96f, 1f))
     } else {
-        Color(0xFFF6F7FB).copy(alpha = settings.islandAlpha.coerceIn(0.86f, 0.99f))
+        Color(0xFFF6F7FB).copy(alpha = settings.islandAlpha.coerceIn(0.98f, 1f))
     }
     val textPrimary = if (isDark) Color(0xFFF5F6F8) else Color(0xFF12141A)
     val textSecondary = if (isDark) Color(0xFF9EA4B0) else Color(0xFF636B7A)
@@ -438,9 +440,6 @@ fun ExpandedIslandPanel(
         }
     )
 
-    val allKnownById = remember(recentImages, albumImages) {
-        (recentImages + albumImages).associateBy { it.id }
-    }
     val favoriteImages = remember(recentImages, settings.favoriteIds) {
         recentImages.filter { it.id in settings.favoriteIds }
     }
@@ -453,7 +452,7 @@ fun ExpandedIslandPanel(
         else -> emptyList()
     }
 
-    val selectedItems = selectedIds.mapNotNull { allKnownById[it] }
+    val selectedItems = selection.toList()
 
     Surface(
         modifier = modifier
@@ -504,7 +503,7 @@ fun ExpandedIslandPanel(
                             } else {
                                 Icons.Rounded.KeyboardArrowUp
                             },
-                            contentDescription = "收起",
+                            contentDescription = if (selectedAlbum != null) "返回相册" else "收起",
                             tint = textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -542,7 +541,7 @@ fun ExpandedIslandPanel(
                             )
                             .clickable {
                                 multiSelectMode = !multiSelectMode
-                                if (!multiSelectMode) selectedIds.clear()
+                                if (!multiSelectMode) selection.clear()
                                 if (settings.enableHaptics) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
@@ -556,12 +555,12 @@ fun ExpandedIslandPanel(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SelectAll,
-                                contentDescription = "多选",
+                                contentDescription = null,
                                 tint = if (multiSelectMode) Color.White else textPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (multiSelectMode) "完成" else "多选",
+                                text = if (multiSelectMode) "预览模式" else "多选模式",
                                 color = if (multiSelectMode) Color.White else textPrimary,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium
@@ -655,7 +654,7 @@ fun ExpandedIslandPanel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(286.dp)
+                    .weight(1f)
             ) {
                 if (!hasMediaPermission) {
                     EmptyPanelState(
@@ -702,7 +701,7 @@ fun ExpandedIslandPanel(
                         } else if (displayedImages.isEmpty()) {
                             val hint = when (category) {
                                 ImageCategory.SCREENSHOTS -> "暂无截图，截一张屏试试看"
-                                ImageCategory.FAVORITES -> "点击图片右上角星标即可固定到收藏"
+                                ImageCategory.FAVORITES -> "选择图片后点爱心，临时收藏最近 300 张内的图片"
                                 else -> "暂无可显示的图片"
                             }
                             EmptyPanelState(
@@ -713,7 +712,7 @@ fun ExpandedIslandPanel(
                             )
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(4),
+                                columns = GridCells.Fixed(settings.columns),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 contentPadding = PaddingValues(bottom = 4.dp),
@@ -731,9 +730,9 @@ fun ExpandedIslandPanel(
                                         onTap = {
                                             if (multiSelectMode) {
                                                 if (item.id in selectedIds) {
-                                                    selectedIds.remove(item.id)
+                                                    selection.removeAll { it.id == item.id }
                                                 } else {
-                                                    selectedIds.add(item.id)
+                                                    selection.add(item)
                                                 }
                                             } else {
                                                 onOpenPreview(item)
@@ -761,8 +760,27 @@ fun ExpandedIslandPanel(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Footer: subtle hint OR multi-select drag action bar
+            // 选中图片按发送顺序展示，跨相册也可逐一移除。
             if (multiSelectMode && selectedItems.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(selectedItems, key = { it.id }) { image ->
+                            AsyncImage(
+                                model = image.mediaStoreUri,
+                                contentDescription = "移除 " + image.displayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
+                                    .clickable { selection.remove(image) }
+                            )
+                        }
+                    }
+                    Text("清空", fontSize = 12.sp, color = textSecondary,
+                        modifier = Modifier.clickable { selection.clear() }.padding(8.dp))
+                }
+                Spacer(Modifier.height(5.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -789,22 +807,22 @@ fun ExpandedIslandPanel(
                                 )
                             }
                             .clickable {
-                                // Single tap gives quick copy fallback if user doesn't drag
+                                // 轻点复制，长按继续支持跨应用拖放
                                 onCopyImages(selectedItems)
                             }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenWith,
+                            imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "按住拖放 ${selectedItems.size} 张",
+                            text = "复制 ${selectedItems.size} 张",
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -813,25 +831,21 @@ fun ExpandedIslandPanel(
                     }
 
                     SmallActionIcon(
-                        icon = Icons.Rounded.ContentCopy,
-                        tint = textPrimary,
-                        bg = chipContainer,
-                        onClick = { onCopyImages(selectedItems) }
-                    )
-                    SmallActionIcon(
                         icon = Icons.Rounded.Share,
+                        label = "分享已选图片",
                         tint = textPrimary,
                         bg = chipContainer,
                         onClick = { onShareImages(selectedItems) }
                     )
                     SmallActionIcon(
                         icon = Icons.Rounded.FavoriteBorder,
+                        label = "收藏已选图片",
                         tint = Color(0xFFF59E0B),
                         bg = chipContainer,
                         onClick = {
                             onAddFavorites(selectedItems.map { it.id })
-                            selectedIds.clear()
-                            multiSelectMode = false
+                            selection.clear()
+                            multiSelectMode = true
                         }
                     )
                 }
@@ -844,7 +858,7 @@ fun ExpandedIslandPanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (multiSelectMode) "点击选择多张，再按住底部拖出" else "按住图片拖入目标输入框 · 轻点预览",
+                        text = if (multiSelectMode) "轻点多选 · 长按拖放" else "按住图片拖入目标输入框 · 轻点预览",
                         color = textSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -868,6 +882,7 @@ fun ExpandedIslandPanel(
 
 @Composable
 private fun SmallActionIcon(
+    label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
     bg: Color,
@@ -875,7 +890,7 @@ private fun SmallActionIcon(
 ) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(40.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .clickable(onClick = onClick),
@@ -883,7 +898,7 @@ private fun SmallActionIcon(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = label,
             tint = tint,
             modifier = Modifier.size(16.dp)
         )
@@ -902,9 +917,7 @@ private fun IslandImageTile(
     onStartDrag: () -> Unit
 ) {
     val context = LocalContext.current
-    LaunchedEffect(item.id) {
-        onPreload()
-    }
+    val startDrag by rememberUpdatedState(onStartDrag)
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
@@ -926,12 +939,17 @@ private fun IslandImageTile(
                     Modifier
                 }
             )
+            .pointerInput(item.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    onPreload()
+                }
+            }
             .pointerInput(item.id, multiSelectMode, selectionIndex) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
                         pressed = true
-                        onPreload()
-                        onStartDrag()
+                        startDrag()
                     },
                     onDragCancel = { pressed = false },
                     onDragEnd = { pressed = false },
@@ -939,7 +957,6 @@ private fun IslandImageTile(
                 )
             }
             .clickable {
-                onPreload()
                 onTap()
             }
     ) {

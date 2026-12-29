@@ -6,6 +6,10 @@ import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
+import android.os.Bundle
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import android.os.Looper
 import android.provider.MediaStore
 import com.clipisland.app.data.model.AlbumSummary
@@ -46,18 +50,29 @@ class MediaRepository(
     private val changeSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
     private var observerRegistered = false
     private var debounceJob: Job? = null
-    private var hasCompletedInitialLoad = false
-    private var lastMaxScreenshotId = -1L
-    private var lastMaxScreenshotAddedSec = -1L
+    private val queryLock = Mutex()
+    private var pendingRefresh: Job? = null
+    private var session = 0
+    private var gate = ScreenshotGate()
+    private var eventStart = 0L
+    var canObserveScreenshot: () -> Boolean = { true }
+    private var blocked = false
 
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (!observerRegistered) return
+            if (eventStart == 0L) eventStart = System.currentTimeMillis()
+            if (!canObserveScreenshot()) blocked = true
             changeSignals.tryEmit(Unit)
         }
     }
 
     fun startObserving() {
         if (observerRegistered) return
+        session++
+        gate = ScreenshotGate()
+        eventStart = 0L
+        blocked = false
         runCatching {
             resolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -65,29 +80,53 @@ class MediaRepository(
                 contentObserver
             )
             observerRegistered = true
+        }.onFailure {
+            android.util.Log.w("ClipIsland", "无法监听媒体库", it)
+            return
         }
         debounceJob?.cancel()
-        debounceJob = scope.launch {
+        val token = session
+        val activeGate = gate
+        debounceJob = scope.launch(Dispatchers.Main.immediate) {
             changeSignals
                 .debounce(350L)
                 .collect {
-                    refreshInternal(emitNewScreenshot = true)
+                    val start = eventStart
+                    val skip = blocked
+                    eventStart = 0L
+                    blocked = false
+                    queryLock.withLock {
+                        val newest = refreshInternal().firstOrNull()
+                        if (token == session && newest != null &&
+                            activeGate.accept(newest.id, newest.dateAddedSec, start) &&
+                            ScreenshotGate.isScreenshotFolder(newest.relativePath) &&
+                            !skip && canObserveScreenshot()
+                        ) _newScreenshots.tryEmit(newest)
+                    }
                 }
         }
-        refresh()
+        scope.launch(Dispatchers.Main.immediate) {
+            queryLock.withLock {
+                if (session == token) activeGate.seed(refreshInternal().map { it.id })
+            }
+        }
     }
 
     fun stopObserving() {
         if (!observerRegistered) return
         runCatching { resolver.unregisterContentObserver(contentObserver) }
+        session++
         observerRegistered = false
         debounceJob?.cancel()
         debounceJob = null
     }
 
+    @Synchronized
     fun refresh() {
-        scope.launch {
-            refreshInternal(emitNewScreenshot = false)
+        pendingRefresh?.cancel()
+        pendingRefresh = scope.launch {
+            delay(80)
+            queryLock.withLock { refreshInternal() }
         }
     }
 
@@ -120,7 +159,7 @@ class MediaRepository(
                 .sortedByDescending { it.dateAddedSec }
         }
 
-    private suspend fun refreshInternal(emitNewScreenshot: Boolean) {
+    private suspend fun refreshInternal(): List<ImageItem> {
         val allRecent = withContext(Dispatchers.IO) {
             queryImages(limit = MAX_RECENT_ITEMS)
         }
@@ -145,19 +184,7 @@ class MediaRepository(
         _screenshotImages.value = screenshots
         _albums.value = albumSummaries
 
-        val newestShot = screenshots.firstOrNull()
-        if (newestShot != null) {
-            val isNewer = hasCompletedInitialLoad && (
-                newestShot.id > lastMaxScreenshotId ||
-                    newestShot.dateAddedSec > lastMaxScreenshotAddedSec
-                )
-            if (emitNewScreenshot && isNewer) {
-                _newScreenshots.tryEmit(newestShot)
-            }
-            lastMaxScreenshotId = maxOf(lastMaxScreenshotId, newestShot.id)
-            lastMaxScreenshotAddedSec = maxOf(lastMaxScreenshotAddedSec, newestShot.dateAddedSec)
-        }
-        hasCompletedInitialLoad = true
+        return screenshots
     }
 
     private fun queryImages(
@@ -188,13 +215,19 @@ class MediaRepository(
 
         val results = ArrayList<ImageItem>(minOf(limit, 128))
         runCatching {
-            resolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                selection,
-                extraArgs,
-                sortOrder
-            )?.use { cursor ->
+            val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val args = Bundle().apply {
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                if (extraArgs != null) putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, extraArgs)
+                putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+            }
+            val cursorResult = try {
+                resolver.query(uri, projection, args, null)
+            } catch (_: IllegalArgumentException) {
+                resolver.query(uri, projection, selection, extraArgs, sortOrder)
+            }
+            cursorResult?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
@@ -243,7 +276,7 @@ class MediaRepository(
                     )
                 }
             }
-        }
+        }.onFailure { android.util.Log.w("ClipIsland", "媒体查询失败", it) }
         return results
     }
 

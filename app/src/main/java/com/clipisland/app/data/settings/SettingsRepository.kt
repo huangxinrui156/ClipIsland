@@ -38,7 +38,12 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ENABLE_ANIMATIONS = booleanPreferencesKey("enable_animations")
         val ENABLE_HAPTICS = booleanPreferencesKey("enable_haptics")
+        val AUTO_COPY = booleanPreferencesKey("auto_copy")
+        val PRIVATE_PREVIEW = booleanPreferencesKey("private_preview")
         val ENABLE_SCREENSHOT_PEEK = booleanPreferencesKey("enable_screenshot_peek")
+        val COLUMNS = intPreferencesKey("columns")
+        val HEIGHT_ADJUSTMENT = intPreferencesKey("height_adjustment")
+        val PEEK_DURATION = intPreferencesKey("peek_ms")
         val DEFAULT_CATEGORY = stringPreferencesKey("default_category")
         val AUTO_HIDE_LANDSCAPE = booleanPreferencesKey("auto_hide_landscape")
         val AUTO_START_ON_BOOT = booleanPreferencesKey("auto_start_on_boot")
@@ -55,14 +60,19 @@ class SettingsRepository(private val context: Context) {
             temporarilyHidden = prefs[Keys.TEMPORARILY_HIDDEN] ?: false,
             offsetXdp = prefs[Keys.OFFSET_X_DP] ?: 0f,
             offsetYdp = prefs[Keys.OFFSET_Y_DP] ?: 0f,
-            capsuleWidthDp = prefs[Keys.CAPSULE_WIDTH_DP] ?: 68f,
-            capsuleHeightDp = prefs[Keys.CAPSULE_HEIGHT_DP] ?: 24f,
+            capsuleWidthDp = prefs[Keys.CAPSULE_WIDTH_DP] ?: 86f,
+            capsuleHeightDp = prefs[Keys.CAPSULE_HEIGHT_DP] ?: 36f,
             islandAlpha = prefs[Keys.ISLAND_ALPHA] ?: 0.92f,
             anchorMode = parseEnum(prefs[Keys.ANCHOR_MODE], IslandAnchorMode.BELOW_STATUS_BAR),
             themeMode = parseEnum(prefs[Keys.THEME_MODE], AppThemeMode.SYSTEM),
             enableAnimations = prefs[Keys.ENABLE_ANIMATIONS] ?: true,
             enableHaptics = prefs[Keys.ENABLE_HAPTICS] ?: true,
+            autoCopyScreenshot = prefs[Keys.AUTO_COPY] ?: true,
+            privatePreview = prefs[Keys.PRIVATE_PREVIEW] ?: false,
             enableScreenshotPeek = prefs[Keys.ENABLE_SCREENSHOT_PEEK] ?: true,
+            columns = (prefs[Keys.COLUMNS] ?: 4).coerceIn(3, 5),
+            heightAdjustment = (prefs[Keys.HEIGHT_ADJUSTMENT] ?: 0).coerceIn(-48, 48),
+            peekDurationMs = (prefs[Keys.PEEK_DURATION] ?: 2800).coerceIn(1500, 5000),
             defaultCategory = parseEnum(prefs[Keys.DEFAULT_CATEGORY], ImageCategory.SCREENSHOTS),
             autoHideInLandscape = prefs[Keys.AUTO_HIDE_LANDSCAPE] ?: true,
             autoStartOnBoot = prefs[Keys.AUTO_START_ON_BOOT] ?: false,
@@ -98,8 +108,8 @@ class SettingsRepository(private val context: Context) {
         alpha: Float? = null
     ) {
         context.clipIslandDataStore.edit { prefs ->
-            offsetXdp?.let { prefs[Keys.OFFSET_X_DP] = it.coerceIn(-120f, 120f) }
-            offsetYdp?.let { prefs[Keys.OFFSET_Y_DP] = it.coerceIn(-40f, 60f) }
+            offsetXdp?.let { prefs[Keys.OFFSET_X_DP] = it.coerceIn(-1000f, 1000f) }
+            offsetYdp?.let { prefs[Keys.OFFSET_Y_DP] = it.coerceIn(-64f, 2000f) }
             widthDp?.let { prefs[Keys.CAPSULE_WIDTH_DP] = it.coerceIn(44f, 180f) }
             heightDp?.let { prefs[Keys.CAPSULE_HEIGHT_DP] = it.coerceIn(20f, 44f) }
             alpha?.let { prefs[Keys.ISLAND_ALPHA] = it.coerceIn(0.65f, 1.0f) }
@@ -123,8 +133,8 @@ class SettingsRepository(private val context: Context) {
             if (current < CURRENT_GEOMETRY_SCHEMA) {
                 prefs[Keys.OFFSET_X_DP] = 0f
                 prefs[Keys.OFFSET_Y_DP] = 0f
-                prefs[Keys.CAPSULE_WIDTH_DP] = 68f
-                prefs[Keys.CAPSULE_HEIGHT_DP] = 24f
+                prefs[Keys.CAPSULE_WIDTH_DP] = 86f
+                prefs[Keys.CAPSULE_HEIGHT_DP] = 36f
                 prefs[Keys.ISLAND_ALPHA] = 0.92f
                 prefs[Keys.ANCHOR_MODE] = IslandAnchorMode.BELOW_STATUS_BAR.name
                 prefs[Keys.GEOMETRY_SCHEMA_VERSION] = CURRENT_GEOMETRY_SCHEMA
@@ -144,8 +154,24 @@ class SettingsRepository(private val context: Context) {
         context.clipIslandDataStore.edit { it[Keys.ENABLE_HAPTICS] = enabled }
     }
 
+    suspend fun setAutoCopy(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.AUTO_COPY] = enabled }
+    }
+
+    suspend fun setPrivatePreview(enabled: Boolean) {
+        context.clipIslandDataStore.edit { it[Keys.PRIVATE_PREVIEW] = enabled }
+    }
+
     suspend fun setEnableScreenshotPeek(enabled: Boolean) {
         context.clipIslandDataStore.edit { it[Keys.ENABLE_SCREENSHOT_PEEK] = enabled }
+    }
+
+    suspend fun setPanelOptions(columns: Int? = null, height: Int? = null, peekMs: Int? = null) {
+        context.clipIslandDataStore.edit { prefs ->
+            columns?.let { prefs[Keys.COLUMNS] = it }
+            height?.let { prefs[Keys.HEIGHT_ADJUSTMENT] = it }
+            peekMs?.let { prefs[Keys.PEEK_DURATION] = it }
+        }
     }
 
     suspend fun setDefaultCategory(category: ImageCategory) {

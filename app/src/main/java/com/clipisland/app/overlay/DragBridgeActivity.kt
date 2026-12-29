@@ -13,10 +13,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.*
+import com.clipisland.app.BuildConfig
+import com.clipisland.app.data.model.ImageCategory
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -103,7 +103,7 @@ class DragBridgeActivity : ComponentActivity() {
 
             MaterialTheme {
                 if (!dragging) {
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Transparent)
@@ -112,19 +112,30 @@ class DragBridgeActivity : ComponentActivity() {
                                 indication = null,
                                 onClick = ::finishSilently
                             )
-                            .statusBarsPadding()
-                            .padding(top = 6.dp),
-                        contentAlignment = Alignment.TopCenter
+                            .systemBarsPadding().imePadding().padding(vertical = 8.dp),
+                        contentAlignment = if (BuildConfig.BOTTOM_PANEL) Alignment.BottomCenter else Alignment.TopCenter
                     ) {
+                        val density = LocalDensity.current
+                        val position = with(density) {
+                            placePanel(0, maxHeight.roundToPx(),
+                                intent.getIntExtra("anchorY", 0) - WindowInsets.statusBars.getTop(this),
+                                48.dp.roundToPx(),
+                                ((if (BuildConfig.BOTTOM_PANEL) 416 else 470) + settings.heightAdjustment).dp.roundToPx(),
+                                4.dp.roundToPx(), BuildConfig.BOTTOM_PANEL)
+                        }
                         Box(
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {}
-                            )
+                            modifier = Modifier
+                                .offset(y = if (BuildConfig.BOTTOM_PANEL) 0.dp else with(density) { position.y.toDp() })
+                                .height(with(density) { position.height.toDp() })
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
                         ) {
                             ExpandedIslandPanel(
-                                settings = settings,
+                                settings = if (intent.getBooleanExtra("fromPeek", false))
+                                    settings.copy(defaultCategory = ImageCategory.SCREENSHOTS) else settings,
                                 isDark = isDark,
                                 recentImages = recent,
                                 screenshotImages = screenshots,

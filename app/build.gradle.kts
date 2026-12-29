@@ -11,19 +11,41 @@ android {
         applicationId = "com.clipisland.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "panel"
+    productFlavors {
+        create("near") {
+            dimension = "panel"
+            applicationIdSuffix = ".near"
+            versionNameSuffix = "-A"
+            buildConfigField("boolean", "BOTTOM_PANEL", "false")
+        }
+        create("reach") {
+            dimension = "panel"
+            applicationIdSuffix = ".reach"
+            versionNameSuffix = "-B"
+            buildConfigField("boolean", "BOTTOM_PANEL", "true")
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        create("trial") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
         debug {
             applicationIdSuffix = ""
