@@ -14,6 +14,8 @@ import com.clipisland.app.data.model.AppThemeMode
 import com.clipisland.app.data.model.DragUriMode
 import com.clipisland.app.data.model.ImageCategory
 import com.clipisland.app.data.model.IslandAnchorMode
+import com.clipisland.app.data.model.IslandCapsuleStyle
+import com.clipisland.app.data.model.IslandCapsuleTone
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.OverlayDragMode
 import com.clipisland.app.data.model.PanelMode
@@ -34,6 +36,8 @@ class SettingsRepository(private val context: Context) {
         val CAPSULE_WIDTH_DP = floatPreferencesKey("capsule_width_dp")
         val CAPSULE_HEIGHT_DP = floatPreferencesKey("capsule_height_dp")
         val ISLAND_ALPHA = floatPreferencesKey("island_alpha")
+        val CAPSULE_STYLE = stringPreferencesKey("capsule_style")
+        val CAPSULE_TONE = stringPreferencesKey("capsule_tone")
         val ANCHOR_MODE = stringPreferencesKey("anchor_mode")
         val GEOMETRY_SCHEMA_VERSION = intPreferencesKey("geometry_schema_version")
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -64,7 +68,9 @@ class SettingsRepository(private val context: Context) {
             offsetYdp = prefs[Keys.OFFSET_Y_DP] ?: 0f,
             capsuleWidthDp = prefs[Keys.CAPSULE_WIDTH_DP] ?: 86f,
             capsuleHeightDp = prefs[Keys.CAPSULE_HEIGHT_DP] ?: 36f,
-            islandAlpha = prefs[Keys.ISLAND_ALPHA] ?: 0.92f,
+            islandAlpha = (prefs[Keys.ISLAND_ALPHA] ?: 0.82f).coerceIn(0.35f, 1.0f),
+            capsuleStyle = parseEnum(prefs[Keys.CAPSULE_STYLE], IslandCapsuleStyle.FROSTED_GLASS),
+            capsuleTone = parseEnum(prefs[Keys.CAPSULE_TONE], IslandCapsuleTone.FOLLOW_THEME),
             anchorMode = parseEnum(prefs[Keys.ANCHOR_MODE], IslandAnchorMode.BELOW_STATUS_BAR),
             themeMode = parseEnum(prefs[Keys.THEME_MODE], AppThemeMode.SYSTEM),
             enableAnimations = prefs[Keys.ENABLE_ANIMATIONS] ?: true,
@@ -115,8 +121,16 @@ class SettingsRepository(private val context: Context) {
             offsetYdp?.let { prefs[Keys.OFFSET_Y_DP] = it.coerceIn(-64f, 2000f) }
             widthDp?.let { prefs[Keys.CAPSULE_WIDTH_DP] = it.coerceIn(44f, 180f) }
             heightDp?.let { prefs[Keys.CAPSULE_HEIGHT_DP] = it.coerceIn(20f, 44f) }
-            alpha?.let { prefs[Keys.ISLAND_ALPHA] = it.coerceIn(0.65f, 1.0f) }
+            alpha?.let { prefs[Keys.ISLAND_ALPHA] = it.coerceIn(0.35f, 1.0f) }
         }
+    }
+
+    suspend fun setCapsuleStyle(style: IslandCapsuleStyle) {
+        context.clipIslandDataStore.edit { it[Keys.CAPSULE_STYLE] = style.name }
+    }
+
+    suspend fun setCapsuleTone(tone: IslandCapsuleTone) {
+        context.clipIslandDataStore.edit { it[Keys.CAPSULE_TONE] = tone.name }
     }
 
     suspend fun setAnchorMode(mode: IslandAnchorMode) {

@@ -202,6 +202,7 @@ class ClipIslandService : LifecycleService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        overlayController?.onConfigurationChanged(newConfig)
         overlayController?.setHiddenByLandscape(latestSettings.autoHideInLandscape && isLandscape)
     }
 

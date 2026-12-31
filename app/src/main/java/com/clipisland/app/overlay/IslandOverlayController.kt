@@ -3,6 +3,7 @@ package com.clipisland.app.overlay
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -36,11 +37,13 @@ import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.data.model.DragDiagnosticRecord
 import com.clipisland.app.data.model.ImageItem
 import com.clipisland.app.data.model.IslandAnchorMode
+import com.clipisland.app.data.model.IslandCapsuleStyle
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.OverlayDragMode
 import com.clipisland.app.overlay.ui.IslandOverlayRoot
 import com.clipisland.app.ui.MainActivity
 import com.clipisland.app.ui.PreviewActivity
+import java.util.function.Consumer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -89,6 +92,9 @@ class IslandOverlayController(
 
     private val openScreenshots = MutableStateFlow(false)
     private val keyboardVisibleFlow = MutableStateFlow(false)
+    private val systemDarkFlow = MutableStateFlow(isNightMode(serviceContext.resources.configuration))
+    private val crossWindowBlurEnabledFlow = MutableStateFlow(false)
+    private var blurListener: Consumer<Boolean>? = null
     private var bottomInset = 0
     private var hiddenByApp = false
     private var hiddenByLandscape = false
@@ -102,9 +108,21 @@ class IslandOverlayController(
 
         // 先同步设置状态，确保 applyEffectiveVisibility() 看到最新的 islandEnabled
         settingsFlow.value = initialSettings
+        systemDarkFlow.value = isNightMode(serviceContext.resources.configuration)
         baseCutoutYpx = computeDefaultCutoutTopPx()
         mediaPermissionFlow.value =
             PermissionHelper.getMediaAccessLevel(serviceContext) != MediaAccessLevel.DENIED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            crossWindowBlurEnabledFlow.value = runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
+            val listener = Consumer<Boolean> { enabled ->
+                crossWindowBlurEnabledFlow.value = enabled
+                if (isAttached && modeFlow.value == IslandMode.EXPANDED) {
+                    refreshWindowLayout(modeFlow.value)
+                }
+            }
+            blurListener = listener
+            runCatching { windowManager.addCrossWindowBlurEnabledListener(serviceContext.mainExecutor, listener) }
+        }
 
         val owner = OverlayLifecycleOwner()
         owner.attach()
@@ -132,11 +150,13 @@ class IslandOverlayController(
                 val fromPeek by openScreenshots.collectAsState()
                 val hasMedia by mediaPermissionFlow.collectAsState()
                 val keyboardVisible by keyboardVisibleFlow.collectAsState()
+                val systemDark by systemDarkFlow.collectAsState()
 
                 IslandOverlayRoot(
                     mode = mode,
                     settings = if (fromPeek) settings.copy(defaultCategory = ImageCategory.SCREENSHOTS) else settings,
                     keyboardVisible = keyboardVisible,
+                    systemDark = systemDark,
                     recentImages = recent,
                     screenshotImages = screenshots,
                     albums = albums,
@@ -150,6 +170,7 @@ class IslandOverlayController(
                     onCollapse = ::collapse,
                     onCyclePanelMode = ::cyclePanelMode,
                     onHideTemporarily = {
+                        HapticHelper.tick(serviceContext, settingsFlow.value.enableHaptics)
                         scope.launch { container.settingsRepository.setTemporarilyHidden(true) }
                     },
                     onStartDrag = ::initiateDrag,
@@ -223,6 +244,12 @@ class IslandOverlayController(
                     note = msg
                 )
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurListener?.let { listener ->
+                    runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+                }
+                blurListener = null
+            }
             owner.detach()
             lifecycleOwner = null
             rootView = null
@@ -236,6 +263,12 @@ class IslandOverlayController(
         peekDismissJob?.cancel()
         bannerDismissJob?.cancel()
         dragWatchdogJob?.cancel()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            blurListener?.let { listener ->
+                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+            }
+            blurListener = null
+        }
         val view = rootView
         if (isAttached && view != null) {
             runCatching { windowManager.removeViewImmediate(view) }
@@ -266,6 +299,10 @@ class IslandOverlayController(
         if (hiddenByApp == hidden) return
         hiddenByApp = hidden
         applyEffectiveVisibility()
+    }
+
+    fun onConfigurationChanged(newConfig: Configuration) {
+        systemDarkFlow.value = isNightMode(newConfig)
     }
 
     fun setHiddenByLandscape(hidden: Boolean) {
@@ -582,13 +619,17 @@ class IslandOverlayController(
         if (!isAttached) return
         val updated = buildLayoutParams(mode, settingsFlow.value)
         val current = layoutParams
+        val blurChanged = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            current != null &&
+            current.blurBehindRadius != updated.blurBehindRadius
         if (current != null &&
             current.x == updated.x &&
             current.y == updated.y &&
             current.width == updated.width &&
             current.height == updated.height &&
             current.flags == updated.flags &&
-            current.gravity == updated.gravity
+            current.gravity == updated.gravity &&
+            !blurChanged
         ) {
             return
         }
@@ -641,6 +682,11 @@ class IslandOverlayController(
         }
 
 
+        val useExpandedBlur = mode == IslandMode.EXPANDED &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            crossWindowBlurEnabledFlow.value &&
+            settings.capsuleStyle == IslandCapsuleStyle.FROSTED_GLASS
+
         val baseFlags = if (settings.anchorMode == IslandAnchorMode.INSIDE_STATUS_BAR && mode != IslandMode.EXPANDED) {
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -650,7 +696,7 @@ class IslandOverlayController(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
 
-        val flags = when (mode) {
+        val modeFlags = when (mode) {
             IslandMode.DRAGGING -> {
                 baseFlags or
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -668,6 +714,11 @@ class IslandOverlayController(
             else -> {
                 baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             }
+        }
+        val flags = if (useExpandedBlur) {
+            modeFlags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        } else {
+            modeFlags
         }
 
         val statusBarHeightPx = computeStatusBarHeightPx()
@@ -717,8 +768,14 @@ class IslandOverlayController(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 fitInsetsTypes = 0
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurBehindRadius = if (useExpandedBlur) 16 else 0
+            }
         }
     }
+
+    private fun isNightMode(config: Configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun computeStatusBarHeightPx(): Int {
         val density = uiContext.resources.displayMetrics.density

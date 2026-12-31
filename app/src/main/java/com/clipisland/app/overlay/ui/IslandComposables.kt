@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,8 +78,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -89,6 +94,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -106,8 +112,8 @@ import com.clipisland.app.overlay.IslandMode
 import kotlinx.coroutines.launch
 
 @Composable
-fun resolveIsDark(themeMode: AppThemeMode): Boolean = when (themeMode) {
-    AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+fun resolveIsDark(themeMode: AppThemeMode, systemDark: Boolean? = null): Boolean = when (themeMode) {
+    AppThemeMode.SYSTEM -> systemDark ?: isSystemInDarkTheme()
     AppThemeMode.DARK -> true
     AppThemeMode.LIGHT -> false
 }
@@ -137,26 +143,48 @@ fun IslandOverlayRoot(
     onCopyImages: (List<ImageItem>) -> Unit,
     onShareImages: (List<ImageItem>) -> Unit,
     onOpenMainApp: () -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    systemDark: Boolean? = null
 ) {
-    val isDark = resolveIsDark(settings.themeMode)
+    val isDark = resolveIsDark(settings.themeMode, systemDark)
+    val capsuleIsDark = resolveCapsuleIsDark(settings.capsuleStyle, settings.capsuleTone, isDark)
     val useSpring = settings.enableAnimations
+    val panelWallpaperTint = rememberWallpaperTintColors(isDark)
+    val capsuleWallpaperTint = if (capsuleIsDark == isDark) {
+        panelWallpaperTint
+    } else {
+        rememberWallpaperTintColors(capsuleIsDark)
+    }
 
     val content: @Composable () -> Unit = {
         when (mode) {
             IslandMode.HIDDEN -> Unit
             IslandMode.DRAGGING -> {
+                val dragPalette = buildCapsuleVisualPalette(
+                    settings = settings,
+                    themeIsDark = isDark,
+                    isEmphasized = false,
+                    wallpaperTint = capsuleWallpaperTint
+                )
                 DraggingIndicatorCapsule(
                     widthDp = settings.capsuleWidthDp.coerceAtMost(96f),
                     heightDp = settings.capsuleHeightDp.coerceAtMost(28f),
-                    alpha = 0.55f
+                    palette = dragPalette
                 )
             }
             IslandMode.COLLAPSED,
             IslandMode.PEEK_NEW_SCREENSHOT -> {
+                val isPeeking = mode == IslandMode.PEEK_NEW_SCREENSHOT && peekScreenshot != null
+                val capsulePalette = buildCapsuleVisualPalette(
+                    settings = settings,
+                    themeIsDark = isDark,
+                    isEmphasized = isPeeking || feedbackBanner != null,
+                    wallpaperTint = capsuleWallpaperTint
+                )
                 IslandCollapsedCapsule(
                     mode = mode,
                     settings = settings,
+                    palette = capsulePalette,
                     peekScreenshot = peekScreenshot,
                     feedbackBanner = feedbackBanner,
                     useSpring = useSpring,
@@ -174,6 +202,7 @@ fun IslandOverlayRoot(
                 ExpandedIslandPanel(
                     settings = settings,
                     isDark = isDark,
+                    wallpaperTint = panelWallpaperTint,
                     recentImages = recentImages,
                     screenshotImages = screenshotImages,
                     albums = albums,
@@ -206,15 +235,15 @@ fun IslandOverlayRoot(
 private fun DraggingIndicatorCapsule(
     widthDp: Float,
     heightDp: Float,
-    alpha: Float
+    palette: CapsuleVisualPalette
 ) {
     Box(
         modifier = Modifier
             .width(widthDp.dp)
             .height(heightDp.dp)
             .clip(CircleShape)
-            .background(Color(0xFF0A0A0D).copy(alpha = alpha))
-            .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+            .background(palette.backgroundBrush)
+            .border(0.75.dp, palette.borderBrush, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -222,15 +251,16 @@ private fun DraggingIndicatorCapsule(
                 .width(24.dp)
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF60A5FA).copy(alpha = 0.85f))
+                .background(palette.accentColor.copy(alpha = 0.85f))
         )
     }
 }
 
 @Composable
-private fun IslandCollapsedCapsule(
+fun IslandCollapsedCapsule(
     mode: IslandMode,
     settings: IslandSettings,
+    palette: CapsuleVisualPalette,
     peekScreenshot: ImageItem?,
     feedbackBanner: DragFeedbackBanner?,
     useSpring: Boolean,
@@ -238,6 +268,38 @@ private fun IslandCollapsedCapsule(
 ) {
     val isPeeking = mode == IslandMode.PEEK_NEW_SCREENSHOT && peekScreenshot != null
     val hasBanner = feedbackBanner != null
+    val density = LocalDensity.current
+    val baseTextStyle = LocalTextStyle.current
+    val capsuleTextStyle = remember(
+        baseTextStyle,
+        settings.islandAlpha,
+        palette.contentColor,
+        density
+    ) {
+        val alpha = settings.islandAlpha.coerceIn(0f, 1f)
+        if (alpha >= 0.82f) {
+            baseTextStyle
+        } else {
+            val lowAlphaFactor = ((0.82f - alpha) / 0.47f).coerceIn(0f, 1f)
+            val isLightText = palette.contentColor.luminance() >= 0.5f
+            val textShadow = with(density) {
+                if (isLightText) {
+                    Shadow(
+                        color = Color.Black.copy(alpha = 0.62f * lowAlphaFactor),
+                        offset = Offset(0f, (0.25f + 0.50f * lowAlphaFactor).dp.toPx()),
+                        blurRadius = (1.0f + 1.5f * lowAlphaFactor).dp.toPx()
+                    )
+                } else {
+                    Shadow(
+                        color = Color.White.copy(alpha = 0.65f * lowAlphaFactor),
+                        offset = Offset.Zero,
+                        blurRadius = (1.2f + 1.6f * lowAlphaFactor).dp.toPx()
+                    )
+                }
+            }
+            baseTextStyle.copy(shadow = textShadow)
+        }
+    }
 
     val targetWidth = when {
         hasBanner -> 212.dp
@@ -269,14 +331,6 @@ private fun IslandCollapsedCapsule(
         label = "capsule_height"
     )
 
-    val capsuleBg = Color(0xFF14161B).copy(alpha = settings.islandAlpha.coerceIn(0.72f, 0.98f))
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = 0.22f),
-            Color.White.copy(alpha = 0.08f)
-        )
-    )
-
     Box(
         modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -284,16 +338,16 @@ private fun IslandCollapsedCapsule(
         Box(
             modifier = Modifier
                 .shadow(
-                    elevation = if (isPeeking || hasBanner) 10.dp else 3.dp,
+                    elevation = palette.shadowElevationDp.dp,
                     shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.35f),
-                    spotColor = Color.Black.copy(alpha = 0.35f)
+                    ambientColor = palette.shadowColor,
+                    spotColor = palette.shadowColor
                 )
                 .width(width)
                 .height(height)
                 .clip(CircleShape)
-                .background(capsuleBg)
-                .border(BorderStroke(0.6.dp, borderBrush), CircleShape)
+                .background(palette.backgroundBrush)
+                .border(BorderStroke(0.75.dp, palette.borderBrush), CircleShape)
                 .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -310,14 +364,15 @@ private fun IslandCollapsedCapsule(
                                 Icons.Rounded.CheckCircle
                             },
                             contentDescription = null,
-                            tint = if (feedbackBanner.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
+                            tint = if (feedbackBanner.isError) palette.warningTint else palette.successTint,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = feedbackBanner.text,
-                            color = Color.White,
+                            color = palette.contentColor,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
+                            style = capsuleTextStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -348,14 +403,19 @@ private fun IslandCollapsedCapsule(
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(RoundedCornerShape(7.dp))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(7.dp))
+                                        .border(
+                                            0.75.dp,
+                                            if (palette.isDarkSurface) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.14f),
+                                            RoundedCornerShape(7.dp)
+                                        )
                                 )
                             }
                             Text(
                                 text = "新截图 · 轻点查看",
-                                color = Color.White.copy(alpha = 0.94f),
+                                color = palette.contentColor,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
+                                style = capsuleTextStyle,
                                 maxLines = 1
                             )
                         }
@@ -363,28 +423,29 @@ private fun IslandCollapsedCapsule(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF4F8CFF))
+                                .background(palette.accentColor)
                         )
                     }
                 }
                 else -> {
-                    // 极简精致的待机胶囊：图标 + 轻巧字样，不与状态栏图标混淆或抢戏
+                    // 极简精致的待机胶囊：图标 + 轻巧字样，自适应磨砂/壁纸色调
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = "展开剪贴岛",
-                            tint = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.size(12.dp)
+                            tint = palette.contentColor,
+                            modifier = Modifier.size(12.5.dp)
                         )
                         if (settings.capsuleWidthDp >= 60f) {
                             Text(
                                 text = "剪贴",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 10.sp,
+                                color = palette.contentColor,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
+                                style = capsuleTextStyle,
                                 maxLines = 1
                             )
                         } else {
@@ -392,7 +453,7 @@ private fun IslandCollapsedCapsule(
                                 modifier = Modifier
                                     .size(5.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF4F8CFF))
+                                    .background(palette.accentColor)
                             )
                         }
                     }
@@ -406,6 +467,7 @@ private fun IslandCollapsedCapsule(
 fun ExpandedIslandPanel(
     settings: IslandSettings,
     isDark: Boolean,
+    wallpaperTint: WallpaperTintColors? = null,
     recentImages: List<ImageItem>,
     screenshotImages: List<ImageItem>,
     albums: List<AlbumSummary>,
@@ -451,21 +513,12 @@ fun ExpandedIslandPanel(
         albumImages = if (album != null) loadAlbumImages(album.bucketId) else emptyList()
     }
 
-    val surfaceColor = if (isDark) {
-        Color(0xFF111216).copy(alpha = settings.islandAlpha.coerceIn(0.96f, 1f))
-    } else {
-        Color(0xFFF6F7FB).copy(alpha = settings.islandAlpha.coerceIn(0.98f, 1f))
-    }
-    val textPrimary = if (isDark) Color(0xFFF5F6F8) else Color(0xFF12141A)
-    val textSecondary = if (isDark) Color(0xFF9EA4B0) else Color(0xFF636B7A)
-    val chipContainer = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-    val borderBrush = Brush.verticalGradient(
-        if (isDark) {
-            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.9f), Color.Black.copy(alpha = 0.08f))
-        }
-    )
+    val panelPalette = buildExpandedPanelPalette(settings, isDark, wallpaperTint)
+    val surfaceColor = panelPalette.surfaceColor
+    val textPrimary = panelPalette.textPrimary
+    val textSecondary = panelPalette.textSecondary
+    val chipContainer = panelPalette.chipContainer
+    val borderBrush = panelPalette.borderBrush
 
     val favoriteImages = remember(recentImages, settings.favoriteIds) {
         recentImages.filter { it.id in settings.favoriteIds }
@@ -641,22 +694,6 @@ fun ExpandedIslandPanel(
                                 softWrap = false
                             )
                         }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(chipContainer)
-                            .clickable(onClick = onHideTemporarily),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VisibilityOff,
-                            contentDescription = "临时隐藏",
-                            tint = textSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
                     }
 
                     Box(
@@ -904,7 +941,7 @@ fun ExpandedIslandPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(if (keyboardVisible) 14.dp else 16.dp))
-                        .background(if (isDark) Color(0xFF1D2230) else Color(0xFFE9EFFA))
+                        .background(panelPalette.actionBarBg)
                         .padding(
                             horizontal = if (keyboardVisible) 6.dp else 8.dp,
                             vertical = if (keyboardVisible) 4.dp else 6.dp
@@ -977,30 +1014,82 @@ fun ExpandedIslandPanel(
                     )
                 }
             } else {
+                val footerActionHeight = if (keyboardVisible) 32.dp else 38.dp
+                val footerActionVerticalPadding = if (keyboardVisible) 5.dp else 8.dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (multiSelectMode) "轻点多选 · 长按拖放" else "按住图片拖入目标输入框 · 轻点预览",
-                        color = textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "设置",
-                        color = Color(0xFF4F8CFF),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenMainApp)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .widthIn(min = 64.dp)
+                            .heightIn(min = footerActionHeight)
+                            .clip(RoundedCornerShape(10.dp))
+                            .semantics {
+                                contentDescription = "临时隐藏灵动岛"
+                            }
+                            .clickable(
+                                onClickLabel = "临时隐藏灵动岛",
+                                role = Role.Button,
+                                onClick = onHideTemporarily
+                            )
+                            .padding(horizontal = 10.dp, vertical = footerActionVerticalPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = textSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "隐藏",
+                            color = textSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Text(
+                        text = if (multiSelectMode) "轻点多选 · 长按拖放" else "按住图片拖放 · 轻点预览",
+                        color = textSecondary.copy(alpha = 0.82f),
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
                     )
+                    Box(
+                        modifier = Modifier
+                            .widthIn(min = 64.dp)
+                            .heightIn(min = footerActionHeight)
+                            .clip(RoundedCornerShape(10.dp))
+                            .semantics {
+                                contentDescription = "打开设置"
+                            }
+                            .clickable(
+                                onClickLabel = "打开设置",
+                                role = Role.Button,
+                                onClick = onOpenMainApp
+                            )
+                            .padding(horizontal = 10.dp, vertical = footerActionVerticalPadding),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "设置",
+                            color = panelPalette.accentColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

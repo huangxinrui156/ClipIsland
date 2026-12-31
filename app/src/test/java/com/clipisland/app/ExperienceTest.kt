@@ -1,6 +1,8 @@
 package com.clipisland.app
 
 import com.clipisland.app.data.media.ScreenshotGate
+import com.clipisland.app.data.model.IslandCapsuleStyle
+import com.clipisland.app.data.model.IslandCapsuleTone
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.PanelMode
 import com.clipisland.app.overlay.nextPanelMode
@@ -12,6 +14,8 @@ import com.clipisland.app.overlay.shouldMonitorExcludedApps
 import com.clipisland.app.overlay.shouldObserveScreenshots
 import com.clipisland.app.overlay.shouldRunService
 import com.clipisland.app.overlay.shouldShowOverlay
+import com.clipisland.app.overlay.ui.computeCapsuleAlpha
+import com.clipisland.app.overlay.ui.resolveCapsuleIsDark
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -161,5 +165,120 @@ class ExperienceTest {
         assertTrue(shouldRunService(islandOnly))
         assertTrue(shouldObserveScreenshots(islandOnly, hiddenByApp = false))
         assertFalse(shouldAutoCopyScreenshot(islandOnly, hiddenByApp = false))
+    }
+
+    @Test fun capsuleToneAndStyleResolution() {
+        assertFalse(resolveCapsuleIsDark(IslandCapsuleStyle.FROSTED_GLASS, IslandCapsuleTone.FOLLOW_THEME, themeIsDark = false))
+        assertTrue(resolveCapsuleIsDark(IslandCapsuleStyle.FROSTED_GLASS, IslandCapsuleTone.FOLLOW_THEME, themeIsDark = true))
+        assertFalse(resolveCapsuleIsDark(IslandCapsuleStyle.FROSTED_GLASS, IslandCapsuleTone.LIGHT, themeIsDark = true))
+        assertTrue(resolveCapsuleIsDark(IslandCapsuleStyle.FROSTED_GLASS, IslandCapsuleTone.DARK, themeIsDark = false))
+
+        assertFalse(resolveCapsuleIsDark(IslandCapsuleStyle.WALLPAPER_DYNAMIC, IslandCapsuleTone.LIGHT, themeIsDark = true))
+        assertTrue(resolveCapsuleIsDark(IslandCapsuleStyle.WALLPAPER_DYNAMIC, IslandCapsuleTone.DARK, themeIsDark = false))
+        assertTrue(resolveCapsuleIsDark(IslandCapsuleStyle.WALLPAPER_DYNAMIC, IslandCapsuleTone.FOLLOW_THEME, themeIsDark = true))
+
+        assertTrue(resolveCapsuleIsDark(IslandCapsuleStyle.CLASSIC_DARK, IslandCapsuleTone.LIGHT, themeIsDark = false))
+        assertTrue(resolveCapsuleIsDark(IslandCapsuleStyle.CLASSIC_DARK, IslandCapsuleTone.FOLLOW_THEME, themeIsDark = false))
+    }
+
+    @Test fun capsuleAlphaSupportsLowOpacityAndFrostedTranslucency() {
+        val frostedLight92 = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.FROSTED_GLASS,
+            isDarkSurface = false,
+            rawAlpha = 0.92f,
+            isEmphasized = false
+        )
+        assertTrue(frostedLight92 <= 0.78f)
+
+        val frostedDark92 = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.FROSTED_GLASS,
+            isDarkSurface = true,
+            rawAlpha = 0.92f,
+            isEmphasized = false
+        )
+        assertTrue(frostedDark92 <= 0.72f)
+
+        val frostedBoosted = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.FROSTED_GLASS,
+            isDarkSurface = true,
+            rawAlpha = 0.92f,
+            isEmphasized = true
+        )
+        assertTrue(frostedBoosted > frostedDark92)
+
+        val classicLow = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.CLASSIC_DARK,
+            isDarkSurface = true,
+            rawAlpha = 0.35f,
+            isEmphasized = false
+        )
+        assertEquals(0.35f, classicLow, 0.001f)
+
+        val classicClamped = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.CLASSIC_DARK,
+            isDarkSurface = true,
+            rawAlpha = 0.10f,
+            isEmphasized = false
+        )
+        assertEquals(0.35f, classicClamped, 0.001f)
+    }
+
+    @Test fun capsuleAlphaStrictlyIncreasesFrom35ToSolid100() {
+        val samples = listOf(0.35f, 0.40f, 0.48f, 0.60f, 0.72f, 0.82f, 0.88f, 0.92f, 0.96f, 1.00f)
+        for (style in IslandCapsuleStyle.entries) {
+            for (isDark in listOf(false, true)) {
+                for (emphasized in listOf(false, true)) {
+                    var prev = -1f
+                    for (raw in samples) {
+                        val alpha = computeCapsuleAlpha(style, isDark, raw, emphasized)
+                        assertTrue("Expected alpha in [0, 1] for $style/$isDark/$emphasized/$raw, got $alpha", alpha in 0.28f..1.0f)
+                        if (prev >= 0f) {
+                            assertTrue(
+                                "Expected strict increase for $style/$isDark/$emphasized at $raw ($alpha > $prev)",
+                                alpha > prev
+                            )
+                        }
+                        prev = alpha
+                    }
+                    assertEquals(1.0f, computeCapsuleAlpha(style, isDark, 1.00f, emphasized), 0.001f)
+                    assertEquals(1.0f, computeCapsuleAlpha(style, isDark, 1.25f, emphasized), 0.001f)
+                    assertEquals(
+                        computeCapsuleAlpha(style, isDark, 0.35f, emphasized),
+                        computeCapsuleAlpha(style, isDark, 0.10f, emphasized),
+                        0.001f
+                    )
+                }
+            }
+        }
+    }
+
+    @Test fun capsuleAlphaPreservesDefaultFrostedFeelAndEmphasizedBounds() {
+        val frostedDarkDefault = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.FROSTED_GLASS,
+            isDarkSurface = true,
+            rawAlpha = 0.82f,
+            isEmphasized = false
+        )
+        assertEquals(0.56f, frostedDarkDefault, 0.02f)
+
+        val frostedLightDefault = computeCapsuleAlpha(
+            style = IslandCapsuleStyle.FROSTED_GLASS,
+            isDarkSurface = false,
+            rawAlpha = 0.82f,
+            isEmphasized = false
+        )
+        assertEquals(0.61f, frostedLightDefault, 0.02f)
+
+        for (style in IslandCapsuleStyle.entries) {
+            for (isDark in listOf(false, true)) {
+                for (raw in listOf(0.35f, 0.60f, 0.82f, 0.92f, 0.98f)) {
+                    val base = computeCapsuleAlpha(style, isDark, raw, isEmphasized = false)
+                    val boosted = computeCapsuleAlpha(style, isDark, raw, isEmphasized = true)
+                    assertTrue("Expected emphasized boost for $style/$isDark at $raw", boosted > base)
+                    assertTrue("Expected no overflow for $style/$isDark at $raw", boosted <= 1.0f)
+                }
+                assertEquals(1.0f, computeCapsuleAlpha(style, isDark, 1.0f, isEmphasized = true), 0.001f)
+            }
+        }
     }
 }

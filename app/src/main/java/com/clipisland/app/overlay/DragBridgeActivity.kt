@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import com.clipisland.app.data.model.ImageCategory
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +36,15 @@ import com.clipisland.app.core.MediaAccessLevel
 import com.clipisland.app.core.PermissionHelper
 import com.clipisland.app.data.model.DragDiagnosticRecord
 import com.clipisland.app.data.model.ImageItem
+import com.clipisland.app.data.model.IslandCapsuleStyle
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.OverlayDragMode
 import com.clipisland.app.overlay.ui.ExpandedIslandPanel
+import com.clipisland.app.overlay.ui.rememberWallpaperTintColors
 import com.clipisland.app.overlay.ui.resolveIsDark
 import com.clipisland.app.ui.MainActivity
 import com.clipisland.app.ui.PreviewActivity
+import java.util.function.Consumer
 import kotlinx.coroutines.launch
 
 /**
@@ -52,6 +56,10 @@ import kotlinx.coroutines.launch
 class DragBridgeActivity : ComponentActivity() {
 
     private var dragging by mutableStateOf(false)
+    private var closing by mutableStateOf(false)
+    private var crossWindowBlurEnabled by mutableStateOf(false)
+    private var blurListener: Consumer<Boolean>? = null
+    private var hidingInProgress = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +73,15 @@ class DragBridgeActivity : ComponentActivity() {
                 WindowManager.LayoutParams.MATCH_PARENT
             )
             addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            crossWindowBlurEnabled = runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
+            val listener = Consumer<Boolean> { enabled ->
+                crossWindowBlurEnabled = enabled
+            }
+            blurListener = listener
+            runCatching { windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener) }
         }
 
         val app = application as ClipIslandApp
@@ -100,6 +117,15 @@ class DragBridgeActivity : ComponentActivity() {
             val albums by container.mediaRepository.albums.collectAsState()
             val hasMedia = PermissionHelper.getMediaAccessLevel(this) != MediaAccessLevel.DENIED
             val isDark = resolveIsDark(settings.themeMode)
+            val wallpaperTint = rememberWallpaperTintColors(isDark)
+            val shouldBlur = !dragging &&
+                !closing &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                crossWindowBlurEnabled &&
+                settings.capsuleStyle == IslandCapsuleStyle.FROSTED_GLASS
+            LaunchedEffect(shouldBlur) {
+                applyWindowBlur(shouldBlur)
+            }
             val density = LocalDensity.current
             val systemAndImeInsets = WindowInsets.systemBars.union(WindowInsets.ime)
             val topInsetPx = systemAndImeInsets.getTop(density)
@@ -151,6 +177,7 @@ class DragBridgeActivity : ComponentActivity() {
                                 settings = if (intent.getBooleanExtra("fromPeek", false))
                                     settings.copy(defaultCategory = ImageCategory.SCREENSHOTS) else settings,
                                 isDark = isDark,
+                                wallpaperTint = wallpaperTint,
                                 keyboardVisible = keyboardVisible,
                                 recentImages = recent,
                                 screenshotImages = screenshots,
@@ -170,10 +197,17 @@ class DragBridgeActivity : ComponentActivity() {
                                     }
                                 },
                                 onHideTemporarily = {
-                                    lifecycleScope.launch {
-                                        container.settingsRepository.setTemporarilyHidden(true)
+                                    if (!hidingInProgress && !closing) {
+                                        hidingInProgress = true
+                                        HapticHelper.tick(this@DragBridgeActivity, settings.enableHaptics)
+                                        lifecycleScope.launch {
+                                            try {
+                                                container.settingsRepository.setTemporarilyHidden(true)
+                                            } finally {
+                                                finishSilently()
+                                            }
+                                        }
                                     }
-                                    finishSilently()
                                 },
                                 onStartDrag = { view, items, thumb ->
                                     startBridgeDrag(container, settings, view, items, thumb)
@@ -240,6 +274,7 @@ class DragBridgeActivity : ComponentActivity() {
         if (result.started) {
             HapticHelper.dragStart(this, settings.enableHaptics)
             dragging = true
+            applyWindowBlur(false)
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
             window.setLayout(1, 1)
             moveTaskToBack(true)
@@ -249,7 +284,39 @@ class DragBridgeActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        closing = true
+        applyWindowBlur(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            blurListener?.let { listener ->
+                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+            }
+            blurListener = null
+        }
+        super.onDestroy()
+    }
+
+    private fun applyWindowBlur(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val targetRadius = if (enabled) 16 else 0
+        val current = window.attributes
+        val hasFlag = (current.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+        if (hasFlag == enabled && current.blurBehindRadius == targetRadius) return
+        val updated = WindowManager.LayoutParams().apply {
+            copyFrom(current)
+            flags = if (enabled) {
+                flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            } else {
+                flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            }
+            blurBehindRadius = targetRadius
+        }
+        runCatching { window.attributes = updated }
+    }
+
     private fun finishSilently() {
+        closing = true
+        applyWindowBlur(false)
         finish()
         disableTransitions()
     }

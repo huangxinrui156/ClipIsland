@@ -21,9 +21,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -97,11 +101,19 @@ import com.clipisland.app.data.model.DragDiagnosticRecord
 import com.clipisland.app.data.model.DragUriMode
 import com.clipisland.app.data.model.ImageCategory
 import com.clipisland.app.data.model.IslandAnchorMode
+import com.clipisland.app.data.model.IslandCapsuleStyle
+import com.clipisland.app.data.model.IslandCapsuleTone
 import com.clipisland.app.data.model.IslandSettings
 import com.clipisland.app.data.model.LaunchableAppInfo
 import com.clipisland.app.data.model.OverlayDragMode
 import com.clipisland.app.data.model.PanelMode
 import com.clipisland.app.overlay.ClipIslandService
+import com.clipisland.app.overlay.IslandMode
+import com.clipisland.app.overlay.ui.IslandCollapsedCapsule
+import com.clipisland.app.overlay.ui.buildCapsuleVisualPalette
+import com.clipisland.app.overlay.ui.rememberWallpaperTintColors
+import com.clipisland.app.overlay.ui.resolveCapsuleIsDark
+import com.clipisland.app.overlay.ui.resolveIsDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -687,6 +699,7 @@ private fun DropTestPadCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab(
     modifier: Modifier,
@@ -709,6 +722,128 @@ private fun SettingsTab(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        item {
+            SectionCard(title = "灵动岛胶囊风格") {
+                var previewAlpha by remember(settings.islandAlpha) { mutableStateOf(settings.islandAlpha) }
+                val previewSettings = if (previewAlpha == settings.islandAlpha) {
+                    settings
+                } else {
+                    settings.copy(islandAlpha = previewAlpha)
+                }
+                val themeIsDark = resolveIsDark(previewSettings.themeMode)
+                val capsuleIsDark = resolveCapsuleIsDark(
+                    style = previewSettings.capsuleStyle,
+                    tone = previewSettings.capsuleTone,
+                    themeIsDark = themeIsDark
+                )
+                val wallpaperTint = rememberWallpaperTintColors(capsuleIsDark)
+                val previewPalette = buildCapsuleVisualPalette(
+                    settings = previewSettings,
+                    themeIsDark = themeIsDark,
+                    isEmphasized = false,
+                    wallpaperTint = wallpaperTint
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(
+                            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            RoundedCornerShape(18.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(modifier = Modifier.matchParentSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFFF7E7D4),
+                                            Color(0xFFF0D5BA)
+                                        )
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF1D3557),
+                                            Color(0xFF10203A)
+                                        )
+                                    )
+                                )
+                        )
+                    }
+                    IslandCollapsedCapsule(
+                        mode = IslandMode.COLLAPSED,
+                        settings = previewSettings,
+                        palette = previewPalette,
+                        peekScreenshot = null,
+                        feedbackBanner = null,
+                        useSpring = false,
+                        onClick = {}
+                    )
+                }
+                LabeledSlider(
+                    label = "透明度",
+                    valueText = "${(settings.islandAlpha * 100).toInt()}%",
+                    value = settings.islandAlpha,
+                    valueRange = 0.35f..1.0f,
+                    onValueChange = { scope.launch { container.settingsRepository.updateGeometry(alpha = it) } },
+                    onDraftChange = { previewAlpha = it }
+                )
+                Text(
+                    text = "胶囊样式",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IslandCapsuleStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = settings.capsuleStyle == style,
+                            onClick = { scope.launch { container.settingsRepository.setCapsuleStyle(style) } },
+                            label = { Text(style.label, fontSize = 12.sp) }
+                        )
+                    }
+                }
+                Text(
+                    text = settings.capsuleStyle.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (settings.capsuleStyle != IslandCapsuleStyle.CLASSIC_DARK) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "胶囊明暗色调",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IslandCapsuleTone.entries.forEach { tone ->
+                            FilterChip(
+                                selected = settings.capsuleTone == tone,
+                                onClick = { scope.launch { container.settingsRepository.setCapsuleTone(tone) } },
+                                label = { Text(tone.label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "深色主题搭配浅色壁纸时，可选「浅色磨砂」更好融合桌面",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
         item {
@@ -755,13 +890,6 @@ private fun SettingsTab(
                     valueRange = 20f..42f,
                     onValueChange = { scope.launch { container.settingsRepository.updateGeometry(heightDp = it) } }
                 )
-                LabeledSlider(
-                    label = "透明度",
-                    valueText = "${(settings.islandAlpha * 100).toInt()}%",
-                    value = settings.islandAlpha,
-                    valueRange = 0.65f..1.0f,
-                    onValueChange = { scope.launch { container.settingsRepository.updateGeometry(alpha = it) } }
-                )
                 TextButton(
                     onClick = {
                         scope.launch {
@@ -771,7 +899,7 @@ private fun SettingsTab(
                                 offsetYdp = 0f,
                                 widthDp = 86f,
                                 heightDp = 36f,
-                                alpha = 0.92f
+                                alpha = 0.82f
                             )
                         }
                     }
@@ -1318,7 +1446,8 @@ private fun LabeledSlider(
     valueText: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    onDraftChange: ((Float) -> Unit)? = null
 ) {
     var draft by remember(value) { mutableStateOf(value) }
     Column {
@@ -1336,7 +1465,10 @@ private fun LabeledSlider(
         }
         Slider(
             value = draft.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = { draft = it },
+            onValueChange = {
+                draft = it
+                onDraftChange?.invoke(it)
+            },
             onValueChangeFinished = { onValueChange(draft) },
             valueRange = valueRange
         )

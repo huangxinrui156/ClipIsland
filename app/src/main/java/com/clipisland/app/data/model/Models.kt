@@ -81,6 +81,27 @@ enum class PanelMode(val label: String) {
     TOP("顶部")
 }
 
+enum class IslandCapsuleStyle(val label: String, val subtitle: String) {
+    FROSTED_GLASS(
+        "磨砂玻璃",
+        "半透明毛玻璃质感，自然融入桌面壁纸"
+    ),
+    WALLPAPER_DYNAMIC(
+        "壁纸取色",
+        "自动提取桌面壁纸色调，柔和贴合系统风格"
+    ),
+    CLASSIC_DARK(
+        "经典深色",
+        "高对比度深色胶囊，醒目百搭"
+    )
+}
+
+enum class IslandCapsuleTone(val label: String) {
+    FOLLOW_THEME("跟随主题"),
+    LIGHT("浅色磨砂"),
+    DARK("深色磨砂")
+}
+
 data class IslandSettings(
     val islandEnabled: Boolean = false,
     val temporarilyHidden: Boolean = false,
@@ -88,7 +109,9 @@ data class IslandSettings(
     val offsetYdp: Float = 0f,
     val capsuleWidthDp: Float = 86f,
     val capsuleHeightDp: Float = 36f,
-    val islandAlpha: Float = 0.92f,
+    val islandAlpha: Float = 0.82f,
+    val capsuleStyle: IslandCapsuleStyle = IslandCapsuleStyle.FROSTED_GLASS,
+    val capsuleTone: IslandCapsuleTone = IslandCapsuleTone.FOLLOW_THEME,
     val anchorMode: IslandAnchorMode = IslandAnchorMode.BELOW_STATUS_BAR,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val enableAnimations: Boolean = true,
