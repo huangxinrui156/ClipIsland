@@ -1,6 +1,6 @@
 # ClipIsland（剪贴岛）
 
-[**下载 v0.1.5 正式版 APK**](https://github.com/huangxinrui156/ClipIsland/releases/download/v0.1.5/ClipIsland-v0.1.5.apk) · [更新说明](https://github.com/huangxinrui156/ClipIsland/releases/tag/v0.1.5)
+[**下载 v0.1.6 正式版 APK**](https://github.com/huangxinrui156/ClipIsland/releases/download/v0.1.6/ClipIsland-v0.1.6.apk) · [更新说明](https://github.com/huangxinrui156/ClipIsland/releases/tag/v0.1.6)
 
 剪贴岛是一个 Android 悬浮选图工具。保留原来的输入法，轻点胶囊即可选择截图、相册图片或临时收藏，复制后粘贴，或直接拖入支持图片拖放的应用。图片经本地只读 URI 传递，应用不申请联网权限。
 
